@@ -118,7 +118,7 @@ class BermudaDevice:
         self.floor_id: str | None = None
         self.floor_name: str | None = None
         self.floor_icon: str = ICON_DEFAULT_FLOOR
-        self.floor_level: str | None = None
+        self.floor_level: int | None = None
 
         self.zone: str = STATE_NOT_HOME  # STATE_HOME or STATE_NOT_HOME
         self.manufacturer: str | None = None
@@ -249,14 +249,18 @@ class BermudaDevice:
         self._is_remote_scanner = False
         self._coordinator.scanner_list_del(self)
 
-    def async_as_scanner_init(self, ha_scanner: BaseHaScanner):
+    def async_as_scanner_init(self, ha_scanner: BaseHaScanner, *, force: bool = False):
         """
         Configure this device as a scanner device.
 
-        Use to set up a device as a scanner.
+        Use to set up a device as a scanner. With force, a scanner that is
+        already set up re-reads its device registry entries (area, name).
         """
         if self._hascanner is ha_scanner:
-            # Actual object has not changed, we're good.
+            # Actual object has not changed, but what the user has set on its
+            # device registry entries may have.
+            if force:
+                self.async_as_scanner_resolve_device_entries()
             return
 
         # If we don't already have a self._hascanner, then this must be our
@@ -455,7 +459,7 @@ class BermudaDevice:
                 if self.floor is not None:
                     self.floor_name = self.floor.name
                     self.floor_icon = self.floor.icon or ICON_DEFAULT_FLOOR
-                    self.floor_level = self.floor_level
+                    self.floor_level = self.floor.level
                 else:
                     # floor_id was invalid
                     _LOGGER_SPAM_LESS.warning(
@@ -473,6 +477,7 @@ class BermudaDevice:
                 self.floor = None
                 self.floor_name = None
                 self.floor_icon = ICON_DEFAULT_FLOOR
+                self.floor_level = None
         else:
             _LOGGER_SPAM_LESS.warning(
                 f"no_area_on_update{self.name}",
@@ -480,13 +485,17 @@ class BermudaDevice:
                 self.__repr__(),
                 area_id,
             )
+            # An area that no longer exists: clear area_id too, or the device
+            # keeps reporting (and sensors keep publishing) a deleted area.
             self.area = None
+            self.area_id = None
             self.area_name = f"Invalid Area for {self.name}"
             self.area_icon = ICON_DEFAULT_AREA
             self.floor = None
             self.floor_id = None
             self.floor_name = None
             self.floor_icon = ICON_DEFAULT_FLOOR
+            self.floor_level = None
 
     def async_as_scanner_update(self, ha_scanner: BaseHaScanner):
         """
@@ -709,6 +718,11 @@ class BermudaDevice:
                 # in issue #355 someone had an empty dict instead of a scanner object.
                 # it may be due to a race condition during startup, but we check now
                 # just in case. Was not able to reproduce.
+                if advert.device_address != self.address:
+                    # A metadevice holds its source devices' advert objects. Each source
+                    # device is in coordinator.devices and calculates them this cycle, and
+                    # a second call would add a second history entry per cycle.
+                    continue
                 advert.calculate_data()
             else:
                 _LOGGER_SPAM_LESS.error(
@@ -788,7 +802,13 @@ class BermudaDevice:
             self.make_name()
 
         # ==== Check manfuacturer data (type 0xFF)
-        for manudict in advert.manufacturer_data:
+        # BermudaAdvert.manufacturer_data is a newest-first history of *changed*
+        # payloads. Process it oldest-first so that every entry is still seen,
+        # but the most recently received payload is applied last and wins.
+        # This matters for BlueCharm-style beacons that keep the same MAC but
+        # switch their iBeacon UUID briefly on movement: the source device's
+        # beacon_unique_id must reflect the new UUID, not an older history entry.
+        for manudict in reversed(advert.manufacturer_data):
             for company_code, man_data in manudict.items():
                 name, generic = self._coordinator.get_manufacturer_from_id(company_code)
                 if name and (self.manufacturer is None or not generic):
@@ -821,6 +841,11 @@ class BermudaDevice:
                         # UniversallyUniqueIDentifier is not even unique
                         # locally, so we need to make one :-)
 
+                        if len(man_data) < 22:
+                            # Too short to hold the uuid, major and minor: there is no
+                            # id to make, and registering it would create a bogus
+                            # "None_None_None" beacon metadevice.
+                            continue
                         self.beacon_unique_id = f"{self.beacon_uuid}_{self.beacon_major}_{self.beacon_minor}"
                         # Note: it's possible that a device sends multiple
                         # beacons. We are only going to process the latest
