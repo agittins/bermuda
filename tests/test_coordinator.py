@@ -163,7 +163,7 @@ def test_rebuild_scanner_list_force_updates_area_and_repair_from_registry():
         area_id=None,
         connections={("bluetooth", "AA:BB:CC:DD:EE:04"), ("mac", "aa:bb:cc:dd:ee:02")},
     )
-    coordinator.dr.devices.get_entries.return_value = [registry_entry]
+    coordinator.dr = SimpleNamespace(async_get_devices=MagicMock(return_value=[registry_entry]))
 
     repair_calls = coordinator._async_manage_repair_scanners_without_areas
     area_less = ["Proxy from registry [aa:bb:cc:dd:ee:04]"]
