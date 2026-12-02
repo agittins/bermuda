@@ -437,6 +437,10 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
 
             # Pull up the device registry entry for the device_id
             if device_entry := self.dr.async_get(ev.data["device_id"]):
+                # HA 2026.12+ may return a ChildDeviceEntry, which has no
+                # connections/identifiers/name_by_user. Nothing of ours is a child device.
+                if isinstance(device_entry, getattr(dr, "ChildDeviceEntry", ())):
+                    return
                 # Work out if it's a device that interests us and respond appropriately.
                 for conn_type, _conn_id in device_entry.connections:
                     if conn_type == "private_ble_device":

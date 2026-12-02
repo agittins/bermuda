@@ -93,6 +93,35 @@ def test_handle_devreg_malformed_identifier():
     assert coordinator._scanner_init_pending is True
 
 
+def test_handle_devreg_skips_child_device_entry():
+    """A ChildDeviceEntry (no connections/identifiers) must be skipped, not read."""
+    from homeassistant.helpers import device_registry as dr
+
+    class _Child(dr.ChildDeviceEntry):
+        """Stand-in child entry: accessing connections would raise."""
+
+        def __init__(self):  # no attrs init; only the type matters
+            pass
+
+        def __getattribute__(self, name):
+            if name in {"connections", "identifiers", "name_by_user"}:
+                raise AssertionError(f"read {name} on a child device entry")
+            return object.__getattribute__(self, name)
+
+    coordinator = SimpleNamespace(
+        devices={},
+        dr=SimpleNamespace(async_get=lambda device_id: _Child()),
+        _scanner_init_pending=False,
+        _do_private_device_init=False,
+    )
+    event = SimpleNamespace(data={"action": "update", "device_id": "child", "changes": {}})
+
+    BermudaDataUpdateCoordinator.handle_devreg_changes(coordinator, event)
+
+    assert coordinator._scanner_init_pending is False
+    assert coordinator._do_private_device_init is False
+
+
 def _scanner_coordinator(scanners, known):
     """A stand-in coordinator whose bluetooth manager reports `scanners`."""
     devices = {}
