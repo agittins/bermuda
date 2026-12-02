@@ -21,7 +21,7 @@ DOMAIN_DATA = f"{DOMAIN}_data"
 # either way it works).
 VERSION = "0.0.0"
 
-ATTRIBUTION = "Data provided by http://jsonplaceholder.typicode.com/"
+ATTRIBUTION = "Data provided by Bermuda BLE Trilateration"
 ISSUE_URL = "https://github.com/agittins/bermuda/issues"
 PROJECT_URL = "https://github.com/agittins/bermuda"
 
