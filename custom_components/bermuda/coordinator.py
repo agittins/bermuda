@@ -6,9 +6,9 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-import aiofiles
 import voluptuous as vol
 import yaml
 from bluetooth_data_tools import monotonic_time_coarse
@@ -26,6 +26,7 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import (
     area_registry as ar,
 )
@@ -112,12 +113,25 @@ if TYPE_CHECKING:
 
 Cancellable = Callable[[], None]
 FINDMY_SOURCE_MAX_AGE = timedelta(minutes=5)
+# hass-FindMy entry types whose trackers report a locally matched address. Older releases
+# called the first one "device_rolling" and migrate it; "device_rolling_pre_generated" tags
+# are never matched locally (no mac_address), so they would only give entities stuck at unknown.
+FINDMY_LOCAL_ENTRY_TYPES = frozenset({"device_rolling", "device_rolling_derived"})
 
 # Using "if" instead of "min/max" triggers PLR1730, but when
 # split over two lines, ruff removes it, then complains again.
 # so we're just disabling it for the whole file.
 # https://github.com/astral-sh/ruff/issues/4244
 # ruff: noqa: PLR1730
+
+
+def _load_manufacturer_yaml(file_path: str, key: str) -> list[dict]:
+    """Parse one of the bundled Bluetooth SIG yaml files. Blocking, so run it in the executor."""
+    # libyaml's CSafeLoader (present in Home Assistant's PyYAML) is about 8x faster
+    # than the pure-Python SafeLoader that yaml.safe_load() uses.
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    with Path(file_path).open(encoding="utf-8") as f:
+        return yaml.load(f, Loader=loader)[key]  # noqa: S506 - only SafeLoader or CSafeLoader
 
 
 class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
@@ -237,6 +251,9 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         # First time go through the FindMy integration to see if there's
         # any rolling-address accessories for us to track.
         self._do_findmy_device_init = True
+        # metadevice address -> hass-FindMy device_tracker entity registry id, filled by
+        # discover_findmy_metadevices and read every cycle by refresh_findmy_sources.
+        self._findmy_trackers: dict[str, str] = {}
 
         # Listen for changes to the device registry and handle them.
         # Primarily for changes to scanners and Private BLE Devices.
@@ -392,16 +409,14 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             file_path = self.hass.config.path(
                 f"custom_components/{DOMAIN}/manufacturer_identification/member_uuids.yaml"
             )
-            async with aiofiles.open(file_path) as f:
-                mi_yaml = yaml.safe_load(await f.read())["uuids"]
+            mi_yaml = await self.hass.async_add_executor_job(_load_manufacturer_yaml, file_path, "uuids")
             self.member_uuids: dict[int, str] = {member["uuid"]: member["name"] for member in mi_yaml}
 
             # https://bitbucket.org/bluetooth-SIG/public/src/main/assigned_numbers/company_identifiers/company_identifiers.yaml
             file_path = self.hass.config.path(
                 f"custom_components/{DOMAIN}/manufacturer_identification/company_identifiers.yaml"
             )
-            async with aiofiles.open(file_path) as f:
-                ci_yaml = yaml.safe_load(await f.read())["company_identifiers"]
+            ci_yaml = await self.hass.async_add_executor_job(_load_manufacturer_yaml, file_path, "company_identifiers")
             self.company_uuids: dict[int, str] = {member["value"]: member["name"] for member in ci_yaml}
         finally:
             # Ensure that an issue reading these files (which are optional, really) doesn't stop the whole show.
@@ -439,6 +454,11 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             # Pull up the device registry entry for the device_id
             if device_entry := self.dr.async_get(ev.data["device_id"]):
                 # Work out if it's a device that interests us and respond appropriately.
+                # hass-FindMy devices carry a (findmy, id) identifier but no connections, so
+                # the loop below never reaches them: catch a new or changed tag here.
+                if any(len(ident) == 2 and ident[0] == DOMAIN_FINDMY for ident in device_entry.identifiers):
+                    _LOGGER.debug("Trigger updating of FindMy Devices")
+                    self._do_findmy_device_init = True
                 for conn_type, _conn_id in device_entry.connections:
                     if conn_type == "private_ble_device":
                         _LOGGER.debug("Trigger updating of Private BLE Devices")
@@ -469,9 +489,6 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
                                         _device.make_name()
                                 except KeyError:
                                     pass
-                            elif ident_type == DOMAIN_FINDMY:
-                                _LOGGER.debug("Trigger updating of FindMy Devices")
-                                self._do_findmy_device_init = True
                         # might be a scanner, so let's refresh those
                         _LOGGER.debug("Trigger updating of Scanner Listings")
                         self._scanner_init_pending = True
@@ -614,6 +631,8 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         Returns a list of dicts suitable for seeing which scanners
         are configured in the system and how long it has been since
         each has returned an advertisement.
+
+        Sorted by scanner name, so the list is stable and easy to scan by eye.
         """
         stamp = monotonic_time_coarse()
         return [
@@ -623,7 +642,7 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
                 "last_stamp": scannerdev.last_seen,
                 "last_stamp_age": stamp - scannerdev.last_seen,
             }
-            for scannerdev in self.get_scanners
+            for scannerdev in sorted(self.get_scanners, key=lambda scanner: str(scanner.name).casefold())
         ]
 
     def _get_device(self, address: str) -> BermudaDevice | None:
@@ -744,9 +763,9 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         nowstamp = monotonic_time_coarse()
         _timestamp_cutoff = nowstamp - min(PRUNE_TIME_DEFAULT, PRUNE_TIME_UNKNOWN_IRK)
 
-        # Initialise ha_scanners if we haven't already
-        if self._scanner_init_pending:
-            self._refresh_scanners(force=True)
+        # Pick up scanners that have come or gone, and re-read them all in
+        # full if something has asked for that since the last cycle.
+        self._refresh_scanners()
 
         for ha_scanner in self._hascanners:
             # Create / Get the BermudaDevice for this scanner
@@ -815,6 +834,24 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         prune_list: list[str] = []  # list of addresses to be pruned
         prunable_stamps: dict[str, float] = {}  # dict of potential prunees if we need to be more aggressive.
 
+        # An iBeacon nobody tracks and nobody has heard for a day goes, along
+        # with its metadevice. Without this, the source-keeper loop below
+        # always keeps each beacon's newest source, so every distinct beacon
+        # ever heard (a shop, a neighbour, a passing car) stayed in devices and
+        # metadevices for good. Once the metadevice is gone its source is an
+        # ordinary stale MAC and the sweep below prunes it.
+        stale_beacons = [
+            address
+            for address, metadevice in self.metadevices.items()
+            if METADEVICE_IBEACON_DEVICE in metadevice.metadevice_type
+            and not metadevice.create_sensor
+            and (metadevice.last_seen or 0) < nowstamp - PRUNE_TIME_DEFAULT
+        ]
+        for address in stale_beacons:
+            _LOGGER.debug("Pruning stale untracked iBeacon %s", address)
+            del self.metadevices[address]
+            self.devices.pop(address, None)
+
         metadevice_source_keepers = set()
         for metadevice in self.metadevices.values():
             if len(metadevice.metadevice_sources) > 0:
@@ -847,7 +884,7 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             # should totally be pruned if it's no longer around.
             if (
                 device_address not in metadevice_source_keepers
-                and device not in self.metadevices
+                and device_address not in self.metadevices
                 and device_address not in self.scanner_list
                 and (not device.create_sensor)  # Not if we track the device
                 and (not device.is_scanner)  # redundant, but whatevs.
@@ -905,10 +942,10 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
                     "Prune quota short by %d. Pruning %d extra devices (down to age %0.2f seconds)",
                     prune_quota_shortfall,
                     cutoff_index,
-                    nowstamp - sorted_addresses[prune_quota_shortfall - 1][0],
+                    nowstamp - sorted_addresses[cutoff_index - 1][0],
                 )
                 # pylint: disable-next=unused-variable
-                for _stamp, address in sorted_addresses[: prune_quota_shortfall - 1]:
+                for _stamp, address in sorted_addresses[:cutoff_index]:
                     prune_list.append(address)
             else:
                 _LOGGER.warning(
@@ -924,10 +961,24 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         # Prune_list is now ready to action. It contains no keepers, and is already
         # expanded if necessary to meet quota, as much as we can.
 
-        # Prune the source devices
-        for device_address in prune_list:
+        # Prune the source devices.
+        #
+        # Note that prune_list can legitimately contain the same address twice:
+        # it is appended to from three independent places (the metadevice-source
+        # sweep, the main device sweep, and the quota top-up), and those
+        # selections overlap. A stale IRK source older than PRUNE_TIME_KNOWN_IRK
+        # (960s) satisfies *both* the metadevice sweep's `last_seen >
+        # stamp_known_irk` test and the main sweep's `last_seen <
+        # stamp_unknown_irk` (240s) test, so it gets appended by each. Deleting
+        # it a second time used to raise KeyError, which propagated out of
+        # prune_devices and aborted the entire update cycle
+        # ("Unexpected error fetching bermuda data").
+        #
+        # Use pop() rather than del so a repeated address is a no-op, and
+        # de-duplicate for the debug log while preserving order.
+        for device_address in dict.fromkeys(prune_list):
             _LOGGER.debug("Acting on prune list for %s", device_address)
-            del self.devices[device_address]
+            self.devices.pop(device_address, None)
 
         # Clean out the scanners dicts in metadevices and scanners
         # (scanners will have entries if they are also beacons, although
@@ -1062,10 +1113,10 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         _LOGGER.debug("Refreshing Find My device list")
 
         findmy_entries = self.hass.config_entries.async_entries(DOMAIN_FINDMY, include_disabled=False)
-        current_time = now()
+        self._findmy_trackers.clear()
 
         for findmy_entry in findmy_entries:
-            if findmy_entry.data.get("type") != "device_rolling":
+            if findmy_entry.data.get("type") not in FINDMY_LOCAL_ENTRY_TYPES:
                 continue
 
             findmy_entities = self.er.entities.get_entries_for_config_entry_id(findmy_entry.entry_id)
@@ -1094,34 +1145,61 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
                 metadevice.make_name()
 
                 self.metadevices[metadevice.address] = metadevice
+                self._findmy_trackers[metadevice.address] = findmy_entity.id
 
-                if findmy_state is None:
-                    continue
+    def refresh_findmy_sources(self) -> None:
+        """
+        Follow each Find My tag's current rolling address.
 
-                source_address = findmy_state.attributes.get("mac_address")
-                detected_at = findmy_state.attributes.get("local_detected_at")
-                if isinstance(detected_at, str):
-                    detected_at = parse_datetime(detected_at)
+        Runs every update cycle (unlike the gated discovery above), because the
+        tag rotates its address about every 15 minutes while the device registry
+        stays unchanged. One state lookup per tracked tag.
+        """
+        if not self._findmy_trackers:
+            return
+        current_time = now()
+        for metadevice_address, tracker_registry_id in self._findmy_trackers.items():
+            metadevice = self.metadevices.get(metadevice_address)
+            # Resolved each cycle: a renamed entity_id fires no device registry event.
+            tracker_entry = self.er.async_get(tracker_registry_id)
+            if metadevice is None or tracker_entry is None:
+                continue
+            findmy_state = self.hass.states.get(tracker_entry.entity_id)
+            if findmy_state is None:
+                continue
 
-                if (
-                    not isinstance(source_address, str)
-                    or not isinstance(detected_at, datetime)
-                    or detected_at.tzinfo is None
-                    or current_time - detected_at > FINDMY_SOURCE_MAX_AGE
-                    or detected_at - current_time > timedelta(minutes=1)
-                ):
-                    continue
+            source_address = findmy_state.attributes.get("mac_address")
+            detected_at = findmy_state.attributes.get("local_detected_at")
+            if isinstance(detected_at, str):
+                detected_at = parse_datetime(detected_at)
 
-                source_address = mac_norm(source_address)
-                if len(source_address) != 17 or source_address.count(":") != 5:
-                    continue
+            if (
+                not isinstance(source_address, str)
+                or not isinstance(detected_at, datetime)
+                or detected_at.tzinfo is None
+                or detected_at - current_time > timedelta(minutes=1)
+            ):
+                continue
+            # A stale detection must not replace a known address. With none known (startup or
+            # a reload) take it anyway: hass-FindMy only re-stamps local_detected_at when the
+            # advert changes (a rotation) or at its 15-minute candidate refresh, so a tag that
+            # sits still can read older than FINDMY_SOURCE_MAX_AGE for a while. Bermuda's own
+            # advert timestamps still decide whether the tag is currently seen.
+            if metadevice.metadevice_sources and current_time - detected_at > FINDMY_SOURCE_MAX_AGE:
+                continue
 
-                if source_device := self._get_device(source_address):
-                    source_device.metadevice_type.add(METADEVICE_TYPE_FINDMY_SOURCE)
+            source_address = mac_norm(source_address)
+            if len(source_address) != 17 or source_address.count(":") != 5:
+                continue
 
-                if source_address in metadevice.metadevice_sources:
-                    metadevice.metadevice_sources.remove(source_address)
-                metadevice.metadevice_sources.insert(0, source_address)
+            if source_device := self._get_device(source_address):
+                source_device.metadevice_type.add(METADEVICE_TYPE_FINDMY_SOURCE)
+
+            if metadevice.metadevice_sources[:1] == [source_address]:
+                continue
+            if source_address in metadevice.metadevice_sources:
+                metadevice.metadevice_sources.remove(source_address)
+            metadevice.metadevice_sources.insert(0, source_address)
 
     def register_ibeacon_source(self, source_device: BermudaDevice):
         """
@@ -1195,6 +1273,8 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         self.discover_private_ble_metadevices()
         # Same lazy-init pattern, gated on self._do_findmy_device_init.
         self.discover_findmy_metadevices()
+        # ...but the tags' rolling addresses must be followed on every cycle.
+        self.refresh_findmy_sources()
 
         # iBeacon devices should already have their metadevices created, so nothing more to
         # set up for them.
@@ -1280,15 +1360,20 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
 
                 # anything that isn't already set to something interesting, overwrite
                 # it with the new device's data.
-                for key, val in source_device.items():
-                    if val is any(
-                        [
-                            source_device.name_bt_local_name,
-                            source_device.name_bt_serviceinfo,
-                            source_device.manufacturer,
-                        ]
-                    ) and metadevice[key] in [None, False]:
-                        metadevice[key] = val
+                #
+                # NOTE: This used to be written as a generic `for key, val in
+                # source_device.items(): ...` loop with `val is any([...])`, on the
+                # assumption that BermudaDevice's dict-subclassing made attribute
+                # access available via .items()/[key]. It doesn't - BermudaDevice
+                # stores everything as plain instance attributes, so .items() was
+                # always empty and this block was silently a no-op. `is any([...])`
+                # was also wrong (any() returns a bool; that's an identity check
+                # against True/False, not a membership test). Iterate the specific
+                # attributes we actually mean to copy instead.
+                for attr in ("name_bt_local_name", "name_bt_serviceinfo", "manufacturer"):
+                    val = getattr(source_device, attr)
+                    if val not in (None, False) and getattr(metadevice, attr) in (None, False):
+                        setattr(metadevice, attr, val)
                         _want_name_update = True
 
                 if _want_name_update:
@@ -1296,17 +1381,10 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
 
                 # Anything that's VERY interesting, overwrite it regardless of what's already there:
                 # INTERESTING:
-                for key, val in source_device.items():
-                    if val is any(
-                        [
-                            source_device.beacon_major,
-                            source_device.beacon_minor,
-                            source_device.beacon_power,
-                            source_device.beacon_unique_id,
-                            source_device.beacon_uuid,
-                        ]
-                    ):
-                        metadevice[key] = val
+                for attr in ("beacon_major", "beacon_minor", "beacon_power", "beacon_unique_id", "beacon_uuid"):
+                    val = getattr(source_device, attr)
+                    if val not in (None, False):
+                        setattr(metadevice, attr, val)
                         # _want_name_update = True
             # Done iterating sources, remove any to be dropped
             for source in _sources_to_remove:
@@ -1453,9 +1531,13 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
                 continue
 
             # If we are too far away or don't have an area, we cannot win...
+            # A scanner may define its own tighter max_radius (per-scanner override
+            # of the global CONF_MAX_RADIUS; 0 = use global) so that an over-reading
+            # proxy cannot claim a device that is really beyond its useful range.
+            challenger_max_radius = challenger.scanner_device.max_radius or _max_radius
             if (
                 challenger.rssi_distance is None
-                or challenger.rssi_distance > _max_radius
+                or challenger.rssi_distance > challenger_max_radius
                 or challenger.area_id is None
             ):
                 continue
@@ -1466,9 +1548,7 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
 
             # If closest scanner lacks critical data, we win.
             if (
-                incumbent is None
-                or incumbent.rssi_distance is None
-                or incumbent.area_id is None
+                incumbent is None or incumbent.rssi_distance is None or incumbent.area_id is None
                 # Extra checks that are redundant but make linting easier later...
                 # or closest_advert.hist_distance_by_interval is None
             ):
@@ -1539,8 +1619,12 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             pdiff_historical = 0.15  # Percentage difference required to win on historical test
             if len(challenger.hist_distance_by_interval) > min_history:  # we have enough history, let's go..
                 tests.hist_min_max = (
-                    min(incumbent.hist_distance_by_interval[:history_window]),  # The closest that the incumbent has been
-                    max(challenger.hist_distance_by_interval[:history_window]),  # The **furthest** we have been in that time
+                    min(
+                        incumbent.hist_distance_by_interval[:history_window]
+                    ),  # The closest that the incumbent has been
+                    max(
+                        challenger.hist_distance_by_interval[:history_window]
+                    ),  # The **furthest** we have been in that time
                 )
                 if (
                     tests.hist_min_max[1] < tests.hist_min_max[0]
@@ -1584,7 +1668,15 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         timestamps). If it detects that the list of scanners has changed (or is called
         with force=True) then the full list of scanners will be rebuild by calling
         _rebuild_scanners.
+
+        A pending request (startup, or a device registry change that might
+        concern a scanner) is served once, as a forced rebuild, and cleared:
+        it used to stay set for good, which only went unnoticed because
+        force was ignored.
         """
+        if self._scanner_init_pending:
+            self._scanner_init_pending = False
+            force = True
         self._rebuild_scanner_list(force=force)
 
     def _rebuild_scanner_list(self, force=False):
@@ -1594,18 +1686,21 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         Called on every update (via _refresh_scanners) but exits *quickly*
         *unless*:
           - the scanner set has changed or
-          - force=True or
-          - self._force_full_scanner_init=True
+          - force=True
+
+        With force=True and an unchanged set, every scanner re-reads its
+        device registry entries, so an area or name the user has changed is
+        picked up without a reload.
         """
         _new_ha_scanners = set[BaseHaScanner]
         # Using new API in 2025.2
         _new_ha_scanners = set(self._manager.async_current_scanners())
 
-        if _new_ha_scanners is self._hascanners or _new_ha_scanners == self._hascanners:
+        if not force and (_new_ha_scanners is self._hascanners or _new_ha_scanners == self._hascanners):
             # No changes.
             return
 
-        _LOGGER.debug("HA Base Scanner Set has changed, rebuilding.")
+        _LOGGER.debug("Rebuilding scanner list (forced: %s).", force)
         self._hascanners = _new_ha_scanners
 
         self._async_purge_removed_scanners()
@@ -1619,7 +1714,7 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         for hascanner in self._hascanners:
             scanner_address = mac_norm(hascanner.source)
             bermuda_scanner = self._get_or_create_device(scanner_address)
-            bermuda_scanner.async_as_scanner_init(hascanner)
+            bermuda_scanner.async_as_scanner_init(hascanner, force=force)
 
             if bermuda_scanner.area_id is None:
                 _scanners_without_areas.append(f"{bermuda_scanner.name} [{bermuda_scanner.address}]")
@@ -1688,6 +1783,15 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def service_dump_devices(self, call: ServiceCall) -> ServiceResponse:  # pylint: disable=unused-argument;
         """Return a dump of beacon advertisements by receiver."""
+        # The dump lists every address this installation has heard, with names,
+        # areas and timings. Home Assistant lets any signed-in user call any
+        # service, so a call that carries a user (from the websocket or REST
+        # API) must come from an administrator. Automations, scripts and the
+        # diagnostics download carry no user and are unaffected.
+        if (user_id := call.context.user_id) is not None:
+            user = await self.hass.auth.async_get_user(user_id)
+            if user is None or not user.is_admin:
+                raise Unauthorized(context=call.context)
         out = {}
         addresses_input = call.data.get("addresses", "")
         redact = call.data.get("redact", False)
