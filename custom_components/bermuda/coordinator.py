@@ -51,6 +51,7 @@ from homeassistant.helpers.device_registry import (
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import slugify
 from homeassistant.util.dt import get_age, now, parse_datetime
 
 from .bermuda_device import BermudaDevice
@@ -1853,7 +1854,9 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             address = non_lower_address.lower()
             if address not in self.redactions:
                 i += 1
-                if address.count("_") == 2:
+                if address.startswith(f"{DOMAIN_FINDMY}_"):
+                    self._redact_findmy_address(address, f"CFG_FINDMY_{i}")
+                elif address.count("_") == 2:
                     self.redactions[address] = f"{address[:4]}::CFG_iBea_{i}::{address[32:]}"
                     # Raw uuid in advert
                     self.redactions[address.split("_")[0]] = f"{address[:4]}::CFG_iBea_{i}_{address[32:]}::"
@@ -1872,6 +1875,8 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
                 i += 1
                 if device.address_type == ADDR_TYPE_PRIVATE_BLE_DEVICE:
                     self.redactions[address] = f"{address[:4]}::IRK_DEV_{i}"
+                elif address.startswith(f"{DOMAIN_FINDMY}_"):
+                    self._redact_findmy_address(address, f"FINDMY_{i}")
                 elif address.count("_") == 2:
                     self.redactions[address] = f"{address[:4]}::OTHER_iBea_{i}::{address[32:]}"
                     # Raw uuid in advert
@@ -1889,6 +1894,30 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         else:
             _LOGGER.debug("Redaction list update took %.3f seconds, has %d items", _elapsed, len(self.redactions))
         self.stamp_redactions_expiry = monotonic_time_coarse() + PRUNE_TIME_REDACTIONS
+
+    def _redact_findmy_address(self, address: str, label: str) -> None:
+        """
+        Add redactions for a Find My metadevice address and its identifier.
+
+        The identifier (the hass-FindMy device tracker's unique_id, usually an
+        accessory UUID) stays the same while the tag's address rotates, so the
+        replacements hold no part of it. Besides the address, it shows up on its own
+        (findmy_identifier) and slugified in the default device name
+        (<prefix>_findmy_<id with underscores>), so those forms are listed too.
+
+        A bare identifier is replaced wherever it occurs, so one (raw or slugified)
+        shorter than 8 characters is not listed and stays visible on its own. All
+        forms carry the same tag number; the address forms go in last, so with the
+        current replace loop (last match wins) a string shows the address label.
+        """
+        identifier = address.removeprefix(f"{DOMAIN_FINDMY}_")
+        for bare in (identifier, slugify(identifier)):
+            if len(bare) >= 8:
+                self.redactions[bare] = f"::{label}_ID::"
+        slug_address = slugify(address)
+        if slug_address != DOMAIN_FINDMY:
+            self.redactions[slug_address] = f"{DOMAIN_FINDMY}_::{label}::"
+        self.redactions[address] = f"{DOMAIN_FINDMY}_::{label}::"
 
     def redact_data(self, data, first_recursion=True):
         """
