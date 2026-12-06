@@ -51,13 +51,15 @@ from homeassistant.helpers.device_registry import (
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
-from homeassistant.util.dt import get_age, now
+from homeassistant.util import slugify
+from homeassistant.util.dt import get_age, now, parse_datetime
 
 from .bermuda_device import BermudaDevice
 from .bermuda_irk import BermudaIrkManager
 from .const import (
     _LOGGER,
     _LOGGER_SPAM_LESS,
+    ADDR_TYPE_FINDMY_DEVICE,
     ADDR_TYPE_PRIVATE_BLE_DEVICE,
     AREA_MAX_AD_AGE,
     BDADDR_TYPE_NOT_MAC48,
@@ -79,8 +81,11 @@ from .const import (
     DEFAULT_SMOOTHING_SAMPLES,
     DEFAULT_UPDATE_INTERVAL,
     DOMAIN,
+    DOMAIN_FINDMY,
     DOMAIN_PRIVATE_BLE_DEVICE,
+    METADEVICE_FINDMY_DEVICE,
     METADEVICE_IBEACON_DEVICE,
+    METADEVICE_TYPE_FINDMY_SOURCE,
     METADEVICE_TYPE_IBEACON_SOURCE,
     METADEVICE_TYPE_PRIVATE_BLE_SOURCE,
     PRUNE_MAX_COUNT,
@@ -108,6 +113,11 @@ if TYPE_CHECKING:
     from .bermuda_advert import BermudaAdvert
 
 Cancellable = Callable[[], None]
+FINDMY_SOURCE_MAX_AGE = timedelta(minutes=5)
+# hass-FindMy entry types whose trackers report a locally matched address. Older releases
+# called the first one "device_rolling" and migrate it; "device_rolling_pre_generated" tags
+# are never matched locally (no mac_address), so they would only give entities stuck at unknown.
+FINDMY_LOCAL_ENTRY_TYPES = frozenset({"device_rolling", "device_rolling_derived"})
 
 # Using "if" instead of "min/max" triggers PLR1730, but when
 # split over two lines, ruff removes it, then complains again.
@@ -238,6 +248,13 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         # First time go through the private ble devices to see if there's
         # any there for us to track.
         self._do_private_device_init = True
+
+        # First time go through the FindMy integration to see if there's
+        # any rolling-address accessories for us to track.
+        self._do_findmy_device_init = True
+        # metadevice address -> hass-FindMy device_tracker entity registry id, filled by
+        # discover_findmy_metadevices and read every cycle by refresh_findmy_sources.
+        self._findmy_trackers: dict[str, str] = {}
 
         # Listen for changes to the device registry and handle them.
         # Primarily for changes to scanners and Private BLE Devices.
@@ -438,6 +455,11 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             # Pull up the device registry entry for the device_id
             if device_entry := self.dr.async_get(ev.data["device_id"]):
                 # Work out if it's a device that interests us and respond appropriately.
+                # hass-FindMy devices carry a (findmy, id) identifier but no connections, so
+                # the loop below never reaches them: catch a new or changed tag here.
+                if any(len(ident) == 2 and ident[0] == DOMAIN_FINDMY for ident in device_entry.identifiers):
+                    _LOGGER.debug("Trigger updating of FindMy Devices")
+                    self._do_findmy_device_init = True
                 for conn_type, _conn_id in device_entry.connections:
                     if conn_type == "private_ble_device":
                         _LOGGER.debug("Trigger updating of Private BLE Devices")
@@ -493,6 +515,10 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
                 # rescan PBLE devices. But right now we don't, so scan 'em anyway.
                 _LOGGER.debug("Opportunistic trigger of update for Private BLE Devices")
                 self._do_private_device_init = True
+                # Same reasoning applies to FindMy rolling-address devices: we
+                # don't currently stash their device_id, so scan opportunistically.
+                _LOGGER.debug("Opportunistic trigger of update for FindMy Devices")
+                self._do_findmy_device_init = True
         # The co-ordinator will only get updates if we have created entities already.
         # Since this might not always be the case (say, private_ble_device loads after
         # we do), then we trigger an update here with the expectation that we got a
@@ -1074,6 +1100,108 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
                                 pb_entity.entity_id,
                             )
 
+    def discover_findmy_metadevices(self) -> None:
+        """
+        Create stable metadevices for locally matched rolling Find My tags.
+
+        Mirrors discover_private_ble_metadevices: only performs the (relatively
+        expensive) full discovery pass when the device registry has told us
+        something FindMy-related changed, via self._do_findmy_device_init.
+        """
+        if not self._do_findmy_device_init:
+            return
+        self._do_findmy_device_init = False
+        _LOGGER.debug("Refreshing Find My device list")
+
+        findmy_entries = self.hass.config_entries.async_entries(DOMAIN_FINDMY, include_disabled=False)
+        self._findmy_trackers.clear()
+
+        for findmy_entry in findmy_entries:
+            if findmy_entry.data.get("type") not in FINDMY_LOCAL_ENTRY_TYPES:
+                continue
+
+            findmy_entities = self.er.entities.get_entries_for_config_entry_id(findmy_entry.entry_id)
+            for findmy_entity in findmy_entities:
+                if findmy_entity.domain != Platform.DEVICE_TRACKER or findmy_entity.unique_id is None:
+                    continue
+
+                findmy_state = self.hass.states.get(findmy_entity.entity_id)
+                metadevice_address = f"{DOMAIN_FINDMY}_{findmy_entity.unique_id}"
+                metadevice = self._get_or_create_device(metadevice_address)
+                metadevice.address_type = ADDR_TYPE_FINDMY_DEVICE
+                metadevice.metadevice_type.add(METADEVICE_FINDMY_DEVICE)
+                metadevice.findmy_identifier = findmy_entity.unique_id
+                metadevice.create_sensor = True
+
+                if findmy_entity.device_id is not None:
+                    findmy_device = self.dr.async_get(findmy_entity.device_id)
+                else:
+                    findmy_device = None
+
+                if findmy_device is not None:
+                    metadevice.name_by_user = findmy_device.name_by_user
+                    metadevice.name_devreg = findmy_device.name
+                elif findmy_state is not None:
+                    metadevice.name_devreg = findmy_state.name
+                metadevice.make_name()
+
+                self.metadevices[metadevice.address] = metadevice
+                self._findmy_trackers[metadevice.address] = findmy_entity.id
+
+    def refresh_findmy_sources(self) -> None:
+        """
+        Follow each Find My tag's current rolling address.
+
+        Runs every update cycle (unlike the gated discovery above), because the
+        tag rotates its address about every 15 minutes while the device registry
+        stays unchanged. One state lookup per tracked tag.
+        """
+        if not self._findmy_trackers:
+            return
+        current_time = now()
+        for metadevice_address, tracker_registry_id in self._findmy_trackers.items():
+            metadevice = self.metadevices.get(metadevice_address)
+            # Resolved each cycle: a renamed entity_id fires no device registry event.
+            tracker_entry = self.er.async_get(tracker_registry_id)
+            if metadevice is None or tracker_entry is None:
+                continue
+            findmy_state = self.hass.states.get(tracker_entry.entity_id)
+            if findmy_state is None:
+                continue
+
+            source_address = findmy_state.attributes.get("mac_address")
+            detected_at = findmy_state.attributes.get("local_detected_at")
+            if isinstance(detected_at, str):
+                detected_at = parse_datetime(detected_at)
+
+            if (
+                not isinstance(source_address, str)
+                or not isinstance(detected_at, datetime)
+                or detected_at.tzinfo is None
+                or detected_at - current_time > timedelta(minutes=1)
+            ):
+                continue
+            # A stale detection must not replace a known address. With none known (startup or
+            # a reload) take it anyway: hass-FindMy only re-stamps local_detected_at when the
+            # advert changes (a rotation) or at its 15-minute candidate refresh, so a tag that
+            # sits still can read older than FINDMY_SOURCE_MAX_AGE for a while. Bermuda's own
+            # advert timestamps still decide whether the tag is currently seen.
+            if metadevice.metadevice_sources and current_time - detected_at > FINDMY_SOURCE_MAX_AGE:
+                continue
+
+            source_address = mac_norm(source_address)
+            if len(source_address) != 17 or source_address.count(":") != 5:
+                continue
+
+            if source_device := self._get_device(source_address):
+                source_device.metadevice_type.add(METADEVICE_TYPE_FINDMY_SOURCE)
+
+            if metadevice.metadevice_sources[:1] == [source_address]:
+                continue
+            if source_address in metadevice.metadevice_sources:
+                metadevice.metadevice_sources.remove(source_address)
+            metadevice.metadevice_sources.insert(0, source_address)
+
     def register_ibeacon_source(self, source_device: BermudaDevice):
         """
         Create or update the meta-device for tracking an iBeacon.
@@ -1144,6 +1272,10 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         # FIXME: Can we delete this? pble's should create at realtime as they
         # are detected now.
         self.discover_private_ble_metadevices()
+        # Same lazy-init pattern, gated on self._do_findmy_device_init.
+        self.discover_findmy_metadevices()
+        # ...but the tags' rolling addresses must be followed on every cycle.
+        self.refresh_findmy_sources()
 
         # iBeacon devices should already have their metadevices created, so nothing more to
         # set up for them.
@@ -1722,7 +1854,9 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             address = non_lower_address.lower()
             if address not in self.redactions:
                 i += 1
-                if address.count("_") == 2:
+                if address.startswith(f"{DOMAIN_FINDMY}_"):
+                    self._redact_findmy_address(address, f"CFG_FINDMY_{i}")
+                elif address.count("_") == 2:
                     self.redactions[address] = f"{address[:4]}::CFG_iBea_{i}::{address[32:]}"
                     # Raw uuid in advert
                     self.redactions[address.split("_")[0]] = f"{address[:4]}::CFG_iBea_{i}_{address[32:]}::"
@@ -1741,6 +1875,8 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
                 i += 1
                 if device.address_type == ADDR_TYPE_PRIVATE_BLE_DEVICE:
                     self.redactions[address] = f"{address[:4]}::IRK_DEV_{i}"
+                elif address.startswith(f"{DOMAIN_FINDMY}_"):
+                    self._redact_findmy_address(address, f"FINDMY_{i}")
                 elif address.count("_") == 2:
                     self.redactions[address] = f"{address[:4]}::OTHER_iBea_{i}::{address[32:]}"
                     # Raw uuid in advert
@@ -1758,6 +1894,30 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         else:
             _LOGGER.debug("Redaction list update took %.3f seconds, has %d items", _elapsed, len(self.redactions))
         self.stamp_redactions_expiry = monotonic_time_coarse() + PRUNE_TIME_REDACTIONS
+
+    def _redact_findmy_address(self, address: str, label: str) -> None:
+        """
+        Add redactions for a Find My metadevice address and its identifier.
+
+        The identifier (the hass-FindMy device tracker's unique_id, usually an
+        accessory UUID) stays the same while the tag's address rotates, so the
+        replacements hold no part of it. Besides the address, it shows up on its own
+        (findmy_identifier) and slugified in the default device name
+        (<prefix>_findmy_<id with underscores>), so those forms are listed too.
+
+        A bare identifier is replaced wherever it occurs, so one (raw or slugified)
+        shorter than 8 characters is not listed and stays visible on its own. All
+        forms carry the same tag number; the address forms go in last, so with the
+        current replace loop (last match wins) a string shows the address label.
+        """
+        identifier = address.removeprefix(f"{DOMAIN_FINDMY}_")
+        for bare in (identifier, slugify(identifier)):
+            if len(bare) >= 8:
+                self.redactions[bare] = f"::{label}_ID::"
+        slug_address = slugify(address)
+        if slug_address != DOMAIN_FINDMY:
+            self.redactions[slug_address] = f"{DOMAIN_FINDMY}_::{label}::"
+        self.redactions[address] = f"{DOMAIN_FINDMY}_::{label}::"
 
     def redact_data(self, data, first_recursion=True):
         """

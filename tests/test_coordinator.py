@@ -338,6 +338,8 @@ def test_update_metadevices_copies_source_attributes():
         _get_device=lambda address: {source.address: source}.get(address),
         _do_private_device_init=False,
         discover_private_ble_metadevices=lambda: None,
+        discover_findmy_metadevices=lambda: None,
+        refresh_findmy_sources=lambda: None,
     )
 
     BermudaDataUpdateCoordinator.update_metadevices(coordinator)
@@ -373,6 +375,8 @@ def test_update_metadevices_does_not_overwrite_existing_name_fields():
         _get_device=lambda address: {source.address: source}.get(address),
         _do_private_device_init=False,
         discover_private_ble_metadevices=lambda: None,
+        discover_findmy_metadevices=lambda: None,
+        refresh_findmy_sources=lambda: None,
     )
 
     BermudaDataUpdateCoordinator.update_metadevices(coordinator)
