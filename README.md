@@ -1,6 +1,8 @@
 ![Bermuda Logo](img/logo@2x.png)
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=agittins&repository=bermuda&category=Integration)
+<!-- ha-marketplace:exclude-start -->
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=agittins&repository=bermuda&category=integration)
+<!-- ha-marketplace:exclude-end -->
 
 # Bermuda BLE Trilateration
 
@@ -48,8 +50,8 @@ Bermuda aims to let you track any bluetooth device, and have Home Assistant tell
 
 - Some bluetooth BLE devices you want to track. Phones, smart watches, beacon tiles, thermometers etc.
 
-- Bermuda! I strongly recommend installing Bermuda via HACS:
-  [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=agittins&repository=bermuda&category=Integration)
+- Bermuda! I strongly recommend installing Bermuda from the Marketplace (HACS on Home Assistant 2026.10 and older):
+  [![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=agittins&repository=bermuda&category=integration)
 
 ## Documentation and help
 
@@ -135,13 +137,38 @@ a fair amount of ESPresense's wheel.
 
 ## Installation
 
-You can install Bermuda by opening HACS on your Home Assistant instance and searching for "Bermuda".
-Alternatively you can click the button below to be automatically redirected.
+<!-- ha-marketplace:exclude-start -->
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=agittins&repository=bermuda&category=integration)
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=agittins&repository=bermuda&category=Integration)
+The button opens Bermuda in your Home Assistant. On Home Assistant 2026.10 or older it opens HACS
+instead, if you have it installed.
 
-You should now be able to add the `Bermuda BLE Trilateration` integration. Once you have done that,
-you need to restart Home Assistant, then in `Settings`, `Devices & Services` choose `Add Integration`
+### Marketplace (Home Assistant 2026.11 and newer)
+
+1. Go to **Settings** → **Marketplace**. The first time, accept the community-content warning (**I understand the risks and agree** → **Continue**).
+2. On the **Browse** tab, search for "Bermuda" and open **Bermuda BLE Trilateration**.
+3. Select **Install**.
+4. Check the version and select **Install** again.
+5. Home Assistant opens the Bermuda setup page. Continue with [Setting up Bermuda](#setting-up-bermuda).
+
+Already installed Bermuda through HACS? You don't need to do anything. Home Assistant moved it to the
+Marketplace when you updated to 2026.11, and it keeps receiving updates.
+
+<details>
+<summary>HACS (Home Assistant 2026.10 and older)</summary>
+
+1. Open **HACS**.
+2. Search for "Bermuda", open **Bermuda BLE Trilateration**, and click **Download**.
+3. Restart Home Assistant, then continue with [Setting up Bermuda](#setting-up-bermuda).
+
+</details>
+<!-- ha-marketplace:exclude-end -->
+
+### Setting up Bermuda
+
+[![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=bermuda)
+
+If the setup page didn't open, use the button above, or in `Settings`, `Devices & services` choose `Add integration`
 and search for `Bermuda BLE Trilateration`. It's possible that it will autodetect for you just by
 noticing nearby bluetooth devices.
 
@@ -149,6 +176,25 @@ Once the integration is added, you need to set up your devices by clicking `Conf
 `Bermuda BLE Trilateration`.
 
 In the `Configuration` dialog, you can choose which bluetooth devices you would like the integration to track.
+
+### Updating
+
+New versions of Bermuda appear under **Settings** → **Updates**. After updating, restart Home Assistant
+(the Marketplace raises a repair with a restart button).
+
+### Removing
+
+In **Settings** → **Marketplace**, open **Bermuda BLE Trilateration**, then select the three-dot menu (⋮) →
+**Uninstall**. While Bermuda is still set up, the Marketplace offers **Delete and uninstall**, which also
+removes its entries, devices and entities. If you delete the last Bermuda entry under **Settings** →
+**Devices & services** first, Home Assistant asks whether to uninstall it as well; select **Uninstall**.
+
+On Home Assistant 2026.10 and older, open **HACS**, open **Bermuda BLE Trilateration**, and select ⋮ → **Remove**.
+
+<!-- ha-marketplace:exclude-start -->
+### Manual installation
+
+A manual install doesn't get update notifications.
 
 You can manually install Bermuda by doing the following:
 
@@ -159,6 +205,8 @@ You can manually install Bermuda by doing the following:
 5. Place the files you downloaded in the new directory (folder) you created.
 6. Restart Home Assistant
 7. In the HA UI go to "Configuration" -> "Integrations" click "+" and search for "Bermuda BLE Trilateration"
+
+<!-- ha-marketplace:exclude-end -->
 
 <!---->
 
