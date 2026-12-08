@@ -112,3 +112,48 @@ def test_zero_max_radius_can_win_within_global_limit():
     device, selected = _device({"near": near, "far": far})
     BermudaDataUpdateCoordinator._refresh_area_by_min_distance(_coordinator(global_max_radius=10.0), device)
     assert selected == [far]
+
+
+def test_incumbent_beyond_its_max_radius_is_released():
+    """An incumbent beyond its per-scanner cap cannot retain the Area."""
+    incumbent = _advert("incumbent", "area_old", distance=2.0, scanner_max_radius=1.0)
+    device, selected = _device({"old": incumbent})
+    device.area_advert = incumbent
+
+    BermudaDataUpdateCoordinator._refresh_area_by_min_distance(_coordinator(), device)
+
+    assert selected == [None]
+
+
+def test_valid_challenger_can_replace_incumbent_beyond_max_radius():
+    """A valid challenger wins even when its distance exceeds the invalid incumbent's."""
+    incumbent = _advert("incumbent", "area_old", distance=2.0, scanner_max_radius=1.0)
+    challenger = _advert("challenger", "area_new", distance=3.0)
+    device, selected = _device({"old": incumbent, "new": challenger})
+    device.area_advert = incumbent
+
+    BermudaDataUpdateCoordinator._refresh_area_by_min_distance(_coordinator(), device)
+
+    assert selected == [challenger]
+
+
+def test_incumbent_beyond_global_max_radius_is_released():
+    """An unset per-scanner cap uses the global cap for incumbent selection too."""
+    incumbent = _advert("incumbent", "area_old", distance=5.0)
+    device, selected = _device({"old": incumbent})
+    device.area_advert = incumbent
+
+    BermudaDataUpdateCoordinator._refresh_area_by_min_distance(_coordinator(global_max_radius=4.0), device)
+
+    assert selected == [None]
+
+
+def test_incumbent_at_max_radius_retains_area():
+    """The radius boundary remains inclusive."""
+    incumbent = _advert("incumbent", "area_old", distance=1.0, scanner_max_radius=1.0)
+    device, selected = _device({"old": incumbent})
+    device.area_advert = incumbent
+
+    BermudaDataUpdateCoordinator._refresh_area_by_min_distance(_coordinator(), device)
+
+    assert selected == [incumbent]
