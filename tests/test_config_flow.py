@@ -268,3 +268,42 @@ async def test_calibration2_preview_uses_saved_offset_for_omitted_scanner(hass: 
     )
     displayed_distance = row.split("|")[2].strip().strip("`").strip()
     assert displayed_distance == f"{expected_distance:.2f}"
+
+
+async def test_calibration2_scanners_with_the_same_name(hass: HomeAssistant):
+    """Scanners sharing a name get their own offset field, labelled by area or else by address."""
+    now = monotonic_time_coarse()
+    scanners = [
+        SimpleNamespace(address="aa:bb:cc:dd:ee:01", name="Proxy", area_name="Study", last_seen=now, hist_rssi=[]),
+        SimpleNamespace(address="aa:bb:cc:dd:ee:02", name="Proxy", area_name="Garage", last_seen=now, hist_rssi=[]),
+        SimpleNamespace(address="aa:bb:cc:dd:ee:03", name="Proxy", area_name="Garage", last_seen=now, hist_rssi=[]),
+    ]
+    config_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG, entry_id="test-same-name", title=NAME)
+    config_entry.add_to_hass(hass)
+    config_entry.runtime_data = SimpleNamespace(coordinator=_fake_coordinator(scanners))
+
+    flow = BermudaOptionsFlowHandler(config_entry)
+    flow.hass = hass
+    flow.handler = config_entry.entry_id
+    await flow.async_step_init()
+
+    result = await flow.async_step_calibration2_scanners()
+    defaults = next(key.default() for key in result["data_schema"].schema if key.schema == CONF_SCANNER_INFO)
+    assert list(defaults) == [
+        "Proxy (Garage) (aa:bb:cc:dd:ee:02)",
+        "Proxy (Garage) (aa:bb:cc:dd:ee:03)",
+        "Proxy (Study)",
+    ]
+
+    result = await flow.async_step_calibration2_scanners(
+        user_input={
+            CONF_DEVICES: "some_device_registry_id",
+            CONF_SCANNER_INFO: dict(zip(defaults, [-1, -2, -3], strict=True)),
+            CONF_SAVE_AND_CLOSE: True,
+        }
+    )
+    assert result["data"][CONF_RSSI_OFFSETS] == {
+        "aa:bb:cc:dd:ee:01": -3,
+        "aa:bb:cc:dd:ee:02": -1,
+        "aa:bb:cc:dd:ee:03": -2,
+    }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import TYPE_CHECKING
 
 import voluptuous as vol
@@ -474,11 +475,10 @@ class BermudaOptionsFlowHandler(OptionsFlowWithConfigEntry):
         """
         if user_input is not None:
             if user_input[CONF_SAVE_AND_CLOSE]:
-                # Convert the name-based dict to use MAC addresses
+                # Convert the label-based dict to use MAC addresses
                 rssi_offset_by_address = {}
-                for address in self.coordinator.scanner_list:
-                    scanner_name = self.coordinator.devices[address].name
-                    val = user_input[CONF_SCANNER_INFO][scanner_name]
+                for label, address in self._scanner_labels().items():
+                    val = user_input[CONF_SCANNER_INFO][label]
                     # Clip to keep in sensible range, fixes #497
                     rssi_offset_by_address[address] = max(min(val, 127), -127)
 
@@ -503,9 +503,8 @@ class BermudaOptionsFlowHandler(OptionsFlowWithConfigEntry):
         rssi_offset_dict = {}
 
         # Sorted by name so the list is stable and a given scanner is easy to find.
-        for scanner in self._scanner_addresses_by_name():
-            scanner_name = self.coordinator.devices[scanner].name
-            rssi_offset_dict[scanner_name] = saved_rssi_offsets.get(scanner, 0)
+        for label, scanner in self._scanner_labels().items():
+            rssi_offset_dict[label] = saved_rssi_offsets.get(scanner, 0)
         scanner_info_default = (
             rssi_offset_dict
             if not self._last_scanner_info
@@ -534,11 +533,10 @@ class BermudaOptionsFlowHandler(OptionsFlowWithConfigEntry):
         if device is not None and isinstance(self._last_scanner_info, dict):
             results = {}
             # Gather new estimates for distances using rssi hist and the new offset.
-            for scanner in self._scanner_addresses_by_name():
-                scanner_name = self.coordinator.devices[scanner].name
-                cur_offset = scanner_info_default.get(scanner_name, 0)
+            for label, scanner in self._scanner_labels().items():
+                cur_offset = scanner_info_default.get(label, 0)
                 if (scanneradvert := device.get_scanner(scanner)) is not None:
-                    results[scanner_name] = [
+                    results[label] = [
                         rssi_to_metres(
                             historical_rssi + cur_offset,
                             self.options.get(CONF_REF_POWER, DEFAULT_REF_POWER),
@@ -572,12 +570,20 @@ class BermudaOptionsFlowHandler(OptionsFlowWithConfigEntry):
             description_placeholders={"suffix": results_str},
         )
 
-    def _scanner_addresses_by_name(self) -> list[str]:
-        """Return the scanner addresses, sorted (case-insensitively) by scanner name."""
-        return sorted(
-            self.coordinator.scanner_list,
-            key=lambda address: str(self.coordinator.devices[address].name).casefold(),
-        )
+    def _scanner_labels(self) -> dict[str, str]:
+        """Return a unique label for each scanner address, sorted (case-insensitively) by label."""
+        devices = self.coordinator.devices
+        labels = {address: str(devices[address].name) for address in self.coordinator.scanner_list}
+        # Scanners that share a name get their area added, then their address if that still isn't unique.
+        counts = Counter(labels.values())
+        for address, label in labels.items():
+            if counts[label] > 1 and devices[address].area_name:
+                labels[address] = f"{label} ({devices[address].area_name})"
+        counts = Counter(labels.values())
+        for address, label in labels.items():
+            if counts[label] > 1:
+                labels[address] = f"{label} ({address})"
+        return {label: address for address, label in sorted(labels.items(), key=lambda item: item[1].casefold())}
 
     def _get_bermuda_device_from_registry(self, registry_id: str) -> BermudaDevice | None:
         """
