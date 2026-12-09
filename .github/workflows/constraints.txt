@@ -1,5 +1,5 @@
 pip==26.3
-black==26.10.1
+black==26.12.0
 pre-commit==4.7.0
 flake8==7.5.0
 reorder-python-imports==3.19.0
