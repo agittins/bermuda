@@ -33,7 +33,7 @@
         "data": {
           "max_area_radius": "区域判定的最大半径（米）",
           "max_velocity": "最大速度（米/秒）——超过此速度的读数会被忽略。3 米/秒（10 公里/时）比较合适。",
-          "devtracker_nothome_timeout": "设备跟踪器超时（秒）：收不到广播多久后判定为「不在家」。",
+          "devtracker_nothome_timeout": "设备跟踪器超时（秒）：收不到广播多久后判定为「离家」。",
           "update_interval": "更新间隔（秒）：多久刷新一次传感器读数。",
           "smoothing_samples": "平滑采样数：用多少个样本对距离读数做平滑。",
           "attenuation": "衰减系数：距离计算与校准用的环境衰减因子。",
@@ -43,7 +43,7 @@
         "data_description": {
           "max_area_radius": "在简单的「区域」功能中，设备若处于最近接收器的这个半径内，就会被标记为该接收器所在的区域。设得太小，设备在接收器之间会变成「未知」；设得太大，设备会永远显示在最近的区域里。",
           "max_velocity": "如果某次读数意味着设备远离的速度超过此值，我们就忽略该读数。人正常步行约 1.4 米/秒，拿着剪刀跑是 3 米/秒。",
-          "devtracker_nothome_timeout": "停止收到广播后，多长时间把 device_tracker 标记为「不在家」。30 到 300 秒比较合适。",
+          "devtracker_nothome_timeout": "停止收到广播后，多长时间把 device_tracker 标记为「离家」。30 到 300 秒比较合适。",
           "update_interval": "距离变小时仍会立即触发，但距离变大时会受此间隔限速，以减少数据库增长。",
           "smoothing_samples": "用于距离平滑的平均样本数。数值越大，距离增大的过程越慢；距离变小时不受影响。10 或 20 比较合适。",
           "attenuation": "在 1 米处设定好参考功率后，调整衰减系数，让其它距离读数大致准确。",
@@ -52,7 +52,10 @@
       },
       "selectdevices": {
         "title": "选择设备",
-        "description": "选择你想跟踪的设备。如果下方没有出现任何设备，说明 Bermuda 没有收到蓝牙扫描器的数据。请确认已有一台 ESPHome ble_proxy、配置了蓝牙代理的 Shelly 设备，或本地蓝牙适配器。"
+        "description": "选择你想跟踪的设备。如果下方没有出现任何设备，说明 Bermuda 没有收到蓝牙扫描器的数据。请确认已有一台 ESPHome ble_proxy、配置了蓝牙代理的 Shelly 设备，或本地蓝牙适配器。",
+        "data": {
+          "configured_devices": "已配置设备"
+        }
       },
       "calibration1_global": {
         "title": "校准 1：全局",
@@ -96,7 +99,7 @@
   },
   "services": {
     "reload_code": {
-      "name": "重载代码",
+      "name": "重新加载代码",
       "description": "用于开发调试。卸载 Bermuda，从磁盘重新导入其 Python 文件并重新初始化，使代码修改无需重启 Home Assistant 即可生效。配置流程与清单文件的修改仍需重启。"
     },
     "dump_devices": {
