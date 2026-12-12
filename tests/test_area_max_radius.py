@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 from bluetooth_data_tools import monotonic_time_coarse
 
-from custom_components.bermuda.const import CONF_MAX_RADIUS
+from custom_components.bermuda.const import AREA_MAX_AD_AGE, CONF_MAX_RADIUS
 from custom_components.bermuda.coordinator import BermudaDataUpdateCoordinator
 
 
@@ -117,6 +117,7 @@ def test_zero_max_radius_can_win_within_global_limit():
 def test_incumbent_beyond_its_max_radius_is_released():
     """An incumbent beyond its per-scanner cap cannot retain the Area."""
     incumbent = _advert("incumbent", "area_old", distance=2.0, scanner_max_radius=1.0)
+    incumbent.stamp -= AREA_MAX_AD_AGE + 1
     device, selected = _device({"old": incumbent})
     device.area_advert = incumbent
 
@@ -128,6 +129,7 @@ def test_incumbent_beyond_its_max_radius_is_released():
 def test_valid_challenger_can_replace_incumbent_beyond_max_radius():
     """A valid challenger wins even when its distance exceeds the invalid incumbent's."""
     incumbent = _advert("incumbent", "area_old", distance=2.0, scanner_max_radius=1.0)
+    incumbent.stamp -= AREA_MAX_AD_AGE + 1
     challenger = _advert("challenger", "area_new", distance=3.0)
     device, selected = _device({"old": incumbent, "new": challenger})
     device.area_advert = incumbent
@@ -140,12 +142,25 @@ def test_valid_challenger_can_replace_incumbent_beyond_max_radius():
 def test_incumbent_beyond_global_max_radius_is_released():
     """An unset per-scanner cap uses the global cap for incumbent selection too."""
     incumbent = _advert("incumbent", "area_old", distance=5.0)
+    incumbent.stamp -= AREA_MAX_AD_AGE + 1
     device, selected = _device({"old": incumbent})
     device.area_advert = incumbent
 
     BermudaDataUpdateCoordinator._refresh_area_by_min_distance(_coordinator(global_max_radius=4.0), device)
 
     assert selected == [None]
+
+
+
+def test_fresh_incumbent_beyond_max_radius_is_retained_until_timeout():
+    """An over-radius incumbent remains until its advert exceeds the timeout."""
+    incumbent = _advert("incumbent", "area_old", distance=2.0, scanner_max_radius=1.0)
+    device, selected = _device({"old": incumbent})
+    device.area_advert = incumbent
+
+    BermudaDataUpdateCoordinator._refresh_area_by_min_distance(_coordinator(), device)
+
+    assert selected == [incumbent]
 
 
 def test_incumbent_at_max_radius_retains_area():
