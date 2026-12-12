@@ -1,0 +1,130 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Bermuda BLE 三边定位",
+        "description": "如需配置帮助，请查看我们的 [GitHub 页面]({url})",
+        "data": {
+          "username": "用户名",
+          "password": "密码"
+        }
+      }
+    },
+    "error": {
+      "auth": "用户名或密码错误。"
+    },
+    "abort": {
+      "single_instance_allowed": "只允许存在一个实例。"
+    }
+  },
+  "options": {
+    "error": {
+      "some_active": "已检测到部分设备处于活跃状态，这很好。",
+      "no_scanners": "你需要先配置一些蓝牙扫描器，Bermuda 才有数据可用。\n任一 ESPHome bluetooth_proxy、Shelly 蓝牙代理或本地蓝牙适配器都可以让你开始。",
+      "no_devices": "扫描器目前没有上报任何蓝牙设备。\n你需要先解决这个问题，Bermuda 才能发挥作用。"
+    },
+    "step": {
+      "init": {
+        "title": "配置 Bermuda",
+        "description": "Bermuda 当前可见：\n- {device_counter_active} 个活跃设备（共 {device_counter_devices} 个蓝牙设备）\n- {scanner_counter_active} 个活跃扫描器（共 {scanner_counter_scanners} 个蓝牙扫描设备）\n\n{status}"
+      },
+      "globalopts": {
+        "title": "全局设置",
+        "data": {
+          "max_area_radius": "区域判定的最大半径（米）",
+          "max_velocity": "最大速度（米/秒）——超过此速度的读数会被忽略。3 米/秒（10 公里/时）比较合适。",
+          "devtracker_nothome_timeout": "设备跟踪器超时（秒）：收不到广播多久后判定为「离家」。",
+          "update_interval": "更新间隔（秒）：多久刷新一次传感器读数。",
+          "smoothing_samples": "平滑采样数：用多少个样本对距离读数做平滑。",
+          "attenuation": "衰减系数：距离计算与校准用的环境衰减因子。",
+          "ref_power": "参考功率：1 米处的默认 RSSI，用于距离校准。",
+          "configured_devices": "已配置设备：选择要用传感器跟踪哪些蓝牙设备或信标。"
+        },
+        "data_description": {
+          "max_area_radius": "在简单的「区域」功能中，设备若处于最近接收器的这个半径内，就会被标记为该接收器所在的区域。设得太小，设备在接收器之间会变成「未知」；设得太大，设备会永远显示在最近的区域里。",
+          "max_velocity": "如果某次读数意味着设备远离的速度超过此值，我们就忽略该读数。人正常步行约 1.4 米/秒，拿着剪刀跑是 3 米/秒。",
+          "devtracker_nothome_timeout": "停止收到广播后，多长时间把 device_tracker 标记为「离家」。30 到 300 秒比较合适。",
+          "update_interval": "距离变小时仍会立即触发，但距离变大时会受此间隔限速，以减少数据库增长。",
+          "smoothing_samples": "用于距离平滑的平均样本数。数值越大，距离增大的过程越慢；距离变小时不受影响。10 或 20 比较合适。",
+          "attenuation": "在 1 米处设定好参考功率后，调整衰减系数，让其它距离读数大致准确。",
+          "ref_power": "把最常用的信标放在距最常用代理/扫描器 1 米（3.28 英尺）处，调整参考功率，直到距离传感器显示的数值最小（不是平均值）为 1 米。"
+        }
+      },
+      "selectdevices": {
+        "title": "选择设备",
+        "description": "选择你想跟踪的设备。如果下方没有出现任何设备，说明 Bermuda 没有收到蓝牙扫描器的数据。请确认已有一台 ESPHome ble_proxy、配置了蓝牙代理的 Shelly 设备，或本地蓝牙适配器。",
+        "data": {
+          "configured_devices": "已配置设备"
+        }
+      },
+      "calibration1_global": {
+        "title": "校准 1：全局",
+        "description": "这一步用于为距离计算建立全局默认值。\n\n{details}\n{summary}\n展开查看说明！{summary_end}\n\n后续步骤可以为单个设备设置独立覆盖值，所以这一步建议把你最常用的硬件作为「参考对」。例如大多数扫描器都是某块板子上的 ESPHome，就从中选一个作为参考扫描器；同理，如果你有若干同型号的信标，就用其中一个作为参考设备。\n\n- 在下方选择一个设备和一台扫描器，作为你的「参考对」\n- 把选定的设备实际放在距该扫描器 1 米处，确保两者之间视线无遮挡，并避开可能干扰信号的生物体\n- 点击「提交」，注意下方表格中出现的 RSSI 数值。随时可以再次点击「提交」刷新数值\n- 信号强度稳定后，把该数值填入参考功率字段并点击「提交」\n- 此时应看到数值更新，估算距离应接近 1 米。不满意可重复上述步骤\n- 然后把设备移远一些，用卷尺量出实际距离。5 米左右是个好选择——具体多远不重要，重要的是保持视线无遮挡；通常距离越远，精度越好\n- 设备处于新距离时，再次点击「提交」，你会看到最新测量值反映出新距离，但大概率不准确\n- 反复尝试不同的衰减系数并点击「提交」，直到估算值与实测值吻合\n- 校准满意后，勾选「保存并关闭」并点击「提交」。\n{details_end}\n{suffix}",
+        "data": {
+          "configured_devices": "设备",
+          "configured_scanners": "扫描器",
+          "save_and_close": "保存并关闭",
+          "attenuation": "衰减系数",
+          "ref_power": "参考功率"
+        },
+        "data_description": {
+          "save_and_close": "校准满意后勾选此项并点击提交，改动会被保存，随后可进入下一步校准。调整与测试期间请保持不勾选。",
+          "attenuation": "1 米读数调好后，把设备移远（例如 5 米），调整衰减系数，直到计算距离与扫描器和设备之间的实际距离相符。点击提交可查看新的距离估算。",
+          "ref_power": "校准此项：把设备放在距扫描器 1 米处，调整数值，直到上方数值反映这 1 米的距离。注意只有点击提交后才会重新计算；数值越负，距离越小。"
+        }
+      },
+      "calibration2_scanners": {
+        "title": "校准 2：逐台扫描器的 RSSI 偏移",
+        "description": "这一步是可选的，但如果各扫描器灵敏度不同或天线性能有差异，会很有用。调整每台扫描器的 RSSI 偏移，直到对所选设备的计算距离正确。第 1 步中用作「参考对」的那台扫描器请保持为 0。\n\n{suffix}",
+        "data": {
+          "configured_devices": "设备",
+          "save_and_close": "保存并关闭",
+          "scanner_info": "逐台扫描器的 RSSI 偏移"
+        },
+        "data_description": {
+          "scanner_info": "保持 0 表示使用全局默认值；输入非零数值可为该扫描器上报的 RSSI 加上偏移。调整到上方的估算距离与该扫描器和所选发射设备之间的实际距离相符。负值会增大距离，正值会减小距离。"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "distance": {
+        "name": "距离"
+      },
+      "area": {
+        "name": "区域"
+      }
+    }
+  },
+  "services": {
+    "reload_code": {
+      "name": "重新加载代码",
+      "description": "用于开发调试。卸载 Bermuda，从磁盘重新导入其 Python 文件并重新初始化，使代码修改无需重启 Home Assistant 即可生效。配置流程与清单文件的修改仍需重启。"
+    },
+    "dump_devices": {
+      "name": "导出设备数据",
+      "description": "返回内部数据结构，可限定只返回指定的地址。包含每台扫描器的 RSSI 等信息。",
+      "fields": {
+        "addresses": {
+          "name": "地址",
+          "description": "可选的、以空格分隔的 MAC 地址列表，用于只返回这些地址的信息。留空则返回全部地址。"
+        },
+        "configured_devices": {
+          "name": "已配置设备",
+          "description": "勾选后，输出中只包含扫描器和已配置设备。"
+        },
+        "redact": {
+          "name": "脱敏",
+          "description": "设为 TRUE 可将输出中的 MAC 地址脱敏，以保护隐私。"
+        }
+      }
+    }
+  },
+  "issues": {
+    "scanner_without_area": {
+      "title": "部分蓝牙代理没有指定区域",
+      "description": "Bermuda 要求所有蓝牙代理都指定了有效区域才能正常工作。请通过「设备与服务」进入每台代理的设备页面，点击右上角的铅笔图标指定区域。以下代理尚未指定区域：\n\n{scannerlist}"
+    }
+  }
+}
