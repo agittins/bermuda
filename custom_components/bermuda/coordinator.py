@@ -1360,17 +1360,17 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         # The current area_scanner (which might be None) is the one to beat.
         incumbent: BermudaAdvert | None = device.area_advert
 
+        nowstamp = monotonic_time_coarse()
         _max_radius = self.options.get(CONF_MAX_RADIUS, DEFAULT_MAX_RADIUS)
-        # An incumbent must satisfy the same distance cap as a challenger.
-        # Keep the existing stale-advert timeout behaviour unchanged.
+        # An incumbent must satisfy the same distance cap as a challenger,
+        # but only after its advert has exceeded the existing timeout.
         if (
             incumbent is not None
+            and incumbent.stamp < nowstamp - AREA_MAX_AD_AGE
             and incumbent.rssi_distance is not None
             and incumbent.rssi_distance > (incumbent.scanner_device.max_radius or _max_radius)
         ):
             incumbent = None
-
-        nowstamp = monotonic_time_coarse()
 
         tests = self.AreaTests()
         tests.device = device.name
