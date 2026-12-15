@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -1759,39 +1760,71 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             _LOGGER.debug("Redaction list update took %.3f seconds, has %d items", _elapsed, len(self.redactions))
         self.stamp_redactions_expiry = monotonic_time_coarse() + PRUNE_TIME_REDACTIONS
 
-    def redact_data(self, data, first_recursion=True):
+    def redact_data(self, data):
         """
         Wash any collection of data of any MAC addresses.
 
         Uses the redaction list of substitutions if already created, then
-        washes any remaining mac-like addresses. This routine is recursive,
-        so if you're changing it bear that in mind!
-        """
-        if first_recursion:
-            # On first/outer call, refresh the redaction list to ensure
-            # we don't let any new addresses slip through. Might be expensive
-            # on first call, but will be much cheaper for subsequent calls.
-            self.redaction_list_update()
-            first_recursion = False
+        washes any remaining mac-like addresses.
 
-        if isinstance(data, str):  # Base Case
-            datalower = data.lower()
-            # the end of the recursive wormhole, do the actual work:
-            if datalower in self.redactions:
-                # Full string match, a quick short-circuit
-                data = self.redactions[datalower]
-            else:
-                # Search for any of the redaction strings in the data.
-                for find, fix in list(self.redactions.items()):
-                    if find in datalower:
-                        data = datalower.replace(find, fix)
-                        # don't break out because there might be multiple fixes required.
+        Each string is looked up in the redaction list, instead of the whole
+        list being searched for in each string: a busy install has thousands of
+        redactions and hundreds of thousands of strings, and multiplying the two
+        blocked the event loop for minutes.
+        """
+        # Refresh the redaction list to ensure we don't let any new addresses slip through.
+        # Might be expensive on first call, but will be much cheaper for subsequent calls.
+        self.redaction_list_update()
+
+        # Group the redactions by length. There are thousands of them but only a few
+        # different lengths, so finding them takes a dict lookup for each length at each
+        # position in a string. Longest first, as some contain others (an iBeacon's
+        # uuid_major_minor and its uuid).
+        by_length: dict[int, dict[str, str]] = {}
+        for find, fix in self.redactions.items():
+            if find:  # an empty string would match everywhere.
+                by_length.setdefault(len(find), {})[find] = fix
+        tables = sorted(by_length.items(), reverse=True)
+
+        def redact_known(datalower: str, start: int = 0) -> str:
+            """Replace every redaction in a lower-cased string, from the start'th table on."""
+            for nextstart, (length, table) in enumerate(tables[start:], start + 1):
+                out: list[str] = []
+                copied = pos = 0
+                while pos + length <= len(datalower):
+                    fix = table.get(datalower[pos : pos + length])
+                    if fix is None:
+                        pos += 1
+                        continue
+                    # What lies between two matches can only hold shorter ones.
+                    out += (redact_known(datalower[copied:pos], nextstart), fix)
+                    copied = pos = pos + length
+                if out:
+                    out.append(redact_known(datalower[copied:], nextstart))
+                    return "".join(out)
+            return datalower
+
+        @cache
+        def redact_str(text: str) -> str:
+            """Redact one string. Most of them (attribute names, areas) occur many times over."""
+            datalower = text.lower()
+            fixed = redact_known(datalower)
+            if fixed == datalower:
+                fixed = text  # nothing found, so keep its case.
             # redactions done, now replace any remaining MAC addresses
             # We are only looking for xx:xx:xx... format.
-            return self._redact_generic_re.sub(self._redact_generic_sub, data)
-        elif isinstance(data, dict):
-            return {self.redact_data(k, False): self.redact_data(v, False) for k, v in data.items()}
-        elif isinstance(data, list):
-            return [self.redact_data(v, False) for v in data]
-        else:  # Base Case
-            return data
+            return self._redact_generic_re.sub(self._redact_generic_sub, fixed)
+
+        def redact(item):
+            if isinstance(item, str):
+                return redact_str(item)
+            if isinstance(item, dict):
+                return {redact(key): redact(value) for key, value in item.items()}
+            if isinstance(item, list):
+                return [redact(value) for value in item]
+            return item
+
+        out = redact(data)
+        # These functions refer to themselves, so only the garbage collector would free the cache.
+        redact_str.cache_clear()
+        return out
