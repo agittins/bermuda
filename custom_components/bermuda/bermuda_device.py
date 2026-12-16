@@ -461,12 +461,13 @@ class BermudaDevice:
         self._update_area_and_floor(_area_id)
 
     def _select_scanner_mac_device(self, scanner_devreg_bt, mac_matches, maclist):
-        """Pick the proxy device, not another registry entry that shares its MAC.
+        """
+        Pick the proxy device, not another registry entry that shares its MAC.
 
         Check the Bluetooth device's via_device_id first. Only if that does not
         point at a device in this address window, use the first MAC match.
         """
-        via_id = scanner_devreg_bt.via_device_id if scanner_devreg_bt is not None else None
+        via_id = getattr(scanner_devreg_bt, "via_device_id", None)
         if via_id:
             for device, address in mac_matches:
                 if device.id == via_id:

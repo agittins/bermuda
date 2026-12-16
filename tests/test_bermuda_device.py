@@ -252,7 +252,7 @@ def test_scanner_name_prefers_via_device_over_shared_mac(mock_coordinator, mock_
         {("bluetooth", ble)},
         via_device_id="shelly-id",
     )
-    mock_coordinator.dr.devices.get_entries.return_value = [bluetooth, shelly, unifi]
+    mock_coordinator.dr.async_get_devices.return_value = [bluetooth, shelly, unifi]
     mock_coordinator.dr.async_get.return_value = shelly
 
     scanner = BermudaDevice(address=ble, coordinator=mock_coordinator)
@@ -271,7 +271,7 @@ def test_scanner_name_falls_back_to_first_mac_without_via(mock_coordinator, mock
     shelly = _registry_device("shelly-id", "Rollo EG Wohnzimmer Fenster", {("mac", wifi)})
     unifi = _registry_device("unifi-id", "shellyplus2pm-5443b23dac18", {("mac", wifi)})
     bluetooth = _registry_device("bt-id", "scanner", {("bluetooth", ble)}, via_device_id=None)
-    mock_coordinator.dr.devices.get_entries.return_value = [unifi, shelly, bluetooth]
+    mock_coordinator.dr.async_get_devices.return_value = [unifi, shelly, bluetooth]
     mock_coordinator.dr.async_get.return_value = None
 
     scanner = BermudaDevice(address=ble, coordinator=mock_coordinator)
