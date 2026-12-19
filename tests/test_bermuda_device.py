@@ -281,6 +281,52 @@ def test_scanner_name_falls_back_to_first_mac_without_via(mock_coordinator, mock
     assert scanner.name == "shellyplus2pm-5443b23dac18"
 
 
+def test_scanner_identity_keeps_last_mac_when_via_device_differs(mock_coordinator, mock_scanner):
+    """The name follows via_device_id; unique_id and Wi-Fi MAC keep the last MAC match.
+
+    Shelly (...:18) is the proxy, another device (...:19) is the last MAC match.
+    Earlier versions built the unique_id from the last match, so it must not change.
+    """
+    shelly_mac = "54:43:b2:3d:ac:18"
+    other_mac = "54:43:b2:3d:ac:19"
+    ble = "54:43:B2:3D:AC:1A"
+    shelly = _registry_device("shelly-id", "Rollo EG Wohnzimmer Fenster", {("mac", shelly_mac)})
+    other = _registry_device("other-id", "other device", {("mac", other_mac)})
+    bluetooth = _registry_device("bt-id", "scanner", {("bluetooth", ble)}, via_device_id="shelly-id")
+    mock_coordinator.dr.async_get_devices.return_value = [bluetooth, shelly, other]
+    mock_coordinator.dr.async_get.return_value = shelly
+
+    scanner = BermudaDevice(address=ble, coordinator=mock_coordinator)
+    scanner._hascanner = mock_scanner
+    mock_scanner.source = ble
+    scanner.async_as_scanner_resolve_device_entries()
+
+    assert scanner.name == "Rollo EG Wohnzimmer Fenster"
+    assert scanner.unique_id == other_mac
+    assert scanner.address_wifi_mac == other_mac
+
+
+def test_scanner_identity_keeps_last_mac_without_via(mock_coordinator, mock_scanner):
+    """Without via_device_id the name comes from the first match, the identity from the last."""
+    first_mac = "54:43:b2:3d:ac:18"
+    last_mac = "54:43:b2:3d:ac:19"
+    ble = "54:43:B2:3D:AC:1A"
+    first = _registry_device("first-id", "first device", {("mac", first_mac)})
+    last = _registry_device("last-id", "last device", {("mac", last_mac)})
+    bluetooth = _registry_device("bt-id", "scanner", {("bluetooth", ble)}, via_device_id=None)
+    mock_coordinator.dr.async_get_devices.return_value = [bluetooth, first, last]
+    mock_coordinator.dr.async_get.return_value = None
+
+    scanner = BermudaDevice(address=ble, coordinator=mock_coordinator)
+    scanner._hascanner = mock_scanner
+    mock_scanner.source = ble
+    scanner.async_as_scanner_resolve_device_entries()
+
+    assert scanner.name == "first device"
+    assert scanner.unique_id == last_mac
+    assert scanner.address_wifi_mac == last_mac
+
+
 def test_repr(bermuda_device):
     """Test __repr__ method."""
     repr_str = repr(bermuda_device)

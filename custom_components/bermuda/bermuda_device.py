@@ -376,9 +376,12 @@ class BermudaDevice:
         # The Bluetooth entry knows which device it was created from
         # ("connected via"). Use that before the first MAC match so a client
         # with the same MAC (for example a UniFi device tracker) cannot win.
-        scanner_devreg_mac, scanner_devreg_mac_address = self._select_scanner_mac_device(
-            scanner_devreg_bt, mac_matches, maclist
-        )
+        scanner_devreg_mac = self._select_scanner_mac_device(scanner_devreg_bt, mac_matches, maclist)
+        # The unique_id and the distance sensors are built from this MAC, so
+        # keep the match that earlier versions used (the last one). Only the
+        # name, area and entry come from the device chosen above.
+        if mac_matches:
+            scanner_devreg_mac_address = mac_matches[-1][1]
 
         if devreg_count not in (1, 2, 3):
             # We expect just the bt, or bt and another like esphome/shelly, or
@@ -469,17 +472,17 @@ class BermudaDevice:
         """
         via_id = getattr(scanner_devreg_bt, "via_device_id", None)
         if via_id:
-            for device, address in mac_matches:
+            for device, _address in mac_matches:
                 if device.id == via_id:
-                    return device, address
+                    return device
             parent = self._coordinator.dr.async_get(via_id)
             parent_mac = _mac_connection_address(parent)
             known = {mac.lower() for mac in maclist}
             if parent_mac is not None and parent_mac.lower() in known:
-                return parent, parent_mac
+                return parent
         if mac_matches:
-            return mac_matches[0]
-        return None, None
+            return mac_matches[0][0]
+        return None
 
     def _update_area_and_floor(self, area_id: str | None):
         """Given an area_id, update the area and floor properties."""
