@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from homeassistant.components.repairs import ConfirmRepairFlow
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
@@ -20,8 +21,10 @@ from custom_components.bermuda.coordinator import BermudaDataUpdateCoordinator
 from custom_components.bermuda.repairs import ScannerWithoutAreaRepairFlow
 from custom_components.bermuda.repairs import async_create_fix_flow
 
-KITCHEN = "aa:bb:cc:dd:ee:01"
-ATTIC = "aa:bb:cc:dd:ee:02"
+KITCHEN = "aa:bb:cc:dd:ee:05"
+ATTIC = "aa:bb:cc:dd:ee:06"
+WIFI_OF_KITCHEN = "aa:bb:cc:dd:ee:03"  # an ESP's wifi MAC is its bluetooth MAC - 2
+FAR_AWAY = "aa:bb:cc:dd:ee:40"  # outside the range of addresses a scanner is matched on
 
 
 def _issue_id(address: str) -> str:
@@ -168,6 +171,10 @@ async def test_fix_flow_excludes_the_scanner(hass: HomeAssistant, setup_bermuda_
 async def test_fix_flow_assigns_an_area(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
     """The area action fills in the area on the scanner's devices that lack one."""
     devreg = dr.async_get(hass)
+    # Home Assistant refuses to put a device in an area that doesn't exist.
+    area_reg = ar.async_get(hass)
+    kitchen = area_reg.async_create("Kitchen").id
+    garage = area_reg.async_create("Garage").id
     other_entry = MockConfigEntry(domain="other")
     other_entry.add_to_hass(hass)
     # The bluetooth integration's device for the proxy, which has no area...
@@ -179,10 +186,14 @@ async def test_fix_flow_assigns_an_area(hass: HomeAssistant, setup_bermuda_entry
         config_entry_id=setup_bermuda_entry.entry_id,
         connections={(dr.CONNECTION_BLUETOOTH, KITCHEN.upper())},
     )
-    devreg.async_update_device(own_device.id, area_id="garage")
+    devreg.async_update_device(own_device.id, area_id=garage)
+    # ...its ESPHome / Shelly device, known by the wifi MAC two below the bluetooth one...
+    wifi_device = devreg.async_get_or_create(
+        config_entry_id=other_entry.entry_id, connections={(dr.CONNECTION_NETWORK_MAC, WIFI_OF_KITCHEN)}
+    )
     # ...and an unrelated device, which must be left alone.
     unrelated = devreg.async_get_or_create(
-        config_entry_id=other_entry.entry_id, connections={(dr.CONNECTION_BLUETOOTH, ATTIC.upper())}
+        config_entry_id=other_entry.entry_id, connections={(dr.CONNECTION_BLUETOOTH, FAR_AWAY.upper())}
     )
     flow = await _start_flow(hass)
 
@@ -191,11 +202,12 @@ async def test_fix_flow_assigns_an_area(hass: HomeAssistant, setup_bermuda_entry
     assert result["step_id"] == "assign_area"
     assert devreg.async_get(bt_device.id).area_id is None
 
-    result = await flow.async_step_assign_area({"area": "kitchen"})
+    result = await flow.async_step_assign_area({"area": kitchen})
 
     assert result["type"] == FlowResultType.CREATE_ENTRY
-    assert devreg.async_get(bt_device.id).area_id == "kitchen"
-    assert devreg.async_get(own_device.id).area_id == "garage"
+    assert devreg.async_get(bt_device.id).area_id == kitchen
+    assert devreg.async_get(wifi_device.id).area_id == kitchen
+    assert devreg.async_get(own_device.id).area_id == garage
     assert devreg.async_get(unrelated.id).area_id is None
 
 
@@ -207,6 +219,18 @@ async def test_fix_flow_assign_area_without_a_device_aborts(hass: HomeAssistant)
 
     assert result["type"] == FlowResultType.ABORT
     assert result["reason"] == "device_not_found"
+
+
+async def test_fix_flow_ignore_after_the_repair_was_cleared(hass: HomeAssistant):
+    """If the repair went away while the menu was open, ignoring it must not raise."""
+    flow = await _start_flow(hass)
+    ir.async_delete_issue(hass, DOMAIN, _issue_id(KITCHEN))
+
+    result = await flow.async_step_ignore()
+
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "ignored"
+    assert _bermuda_issue_ids(hass) == set()
 
 
 async def test_fix_flow_ignore_keeps_the_repair_but_ignored(hass: HomeAssistant):

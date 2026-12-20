@@ -11,7 +11,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.selector import AreaSelector
 
 from .const import CONF_EXCLUDED_SCANNERS, DOMAIN, REPAIR_SCANNER_WITHOUT_AREA
-from .util import mac_norm
+from .util import mac_math_offset, mac_norm
 
 if TYPE_CHECKING:
     from homeassistant import data_entry_flow
@@ -91,22 +91,28 @@ class ScannerWithoutAreaRepairFlow(RepairsFlow):
         so we provide the same thing here. Ending on an abort keeps the (now
         ignored) repair, where finishing the flow would delete it.
         """
-        ir.async_ignore_issue(self.hass, self.handler, self.issue_id, True)
+        # The repair may have been cleared while the menu was open (the scanner
+        # was given an area, say), and ignoring a missing issue raises.
+        if ir.async_get(self.hass).async_get_issue(self.handler, self.issue_id) is not None:
+            ir.async_ignore_issue(self.hass, self.handler, self.issue_id, True)
         return self.async_abort(reason="ignored", description_placeholders=self._placeholders())
 
     def _scanner_registry_devices(self, devreg: dr.DeviceRegistry) -> list[dr.DeviceEntry]:
-        """Return the device registry entries that are this scanner."""
-        address_ble = address_wifi = None
-        for entry in self.hass.config_entries.async_entries(DOMAIN):
-            coordinator = getattr(getattr(entry, "runtime_data", None), "coordinator", None)
-            if coordinator is not None and (scanner := coordinator.devices.get(self._address)) is not None:
-                address_ble = scanner.address_ble_mac
-                address_wifi = scanner.address_wifi_mac
-        connections = {
-            (dr.CONNECTION_BLUETOOTH, (address_ble or self._address).upper()),
-            (dr.CONNECTION_NETWORK_MAC, (address_wifi or self._address).lower()),
-        }
-        # See BermudaDevice.async_as_scanner_resolve_device_entries for why both calls.
+        """
+        Return the device registry entries that are this scanner.
+
+        A proxy's wifi, ethernet and bluetooth MACs sit within a few addresses
+        of each other, and we can't tell which one the scanner reports. This
+        searches the same range of addresses, in the same way, as
+        BermudaDevice.async_as_scanner_resolve_device_entries, so that we
+        find every device it may take the scanner's area from.
+        """
+        connections = set()
+        for offset in range(-3, 3):
+            if (altmac := mac_math_offset(self._address, offset)) is not None:
+                connections.add((dr.CONNECTION_BLUETOOTH, altmac.upper()))
+                connections.add((dr.CONNECTION_NETWORK_MAC, altmac))
+        # See async_as_scanner_resolve_device_entries for why both calls.
         if hasattr(devreg, "async_get_devices"):
             return list(devreg.async_get_devices(connections=connections))
         return list(devreg.devices.get_entries(None, connections=connections))
