@@ -1416,8 +1416,17 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             # Is the incumbent a valid contender?
 
             # If closest scanner lacks critical data, we win.
+            # A stale incumbent counts as lacking data: the challenger is fresh (checked above),
+            # and an advert too old to win the Area should not be able to keep it either.
+            # Without this, a scanner that stops hearing the device holds the Area until
+            # DISTANCE_TIMEOUT clears its distance, and calculate_data keeps re-adding its last
+            # reading meanwhile, so that distance stays frozen. With no fresh challenger the
+            # incumbent is still kept until that timeout.
             if (
-                incumbent is None or incumbent.rssi_distance is None or incumbent.area_id is None
+                incumbent is None
+                or incumbent.rssi_distance is None
+                or incumbent.area_id is None
+                or incumbent.stamp < nowstamp - AREA_MAX_AD_AGE
                 # Extra checks that are redundant but make linting easier later...
                 # or closest_advert.hist_distance_by_interval is None
             ):
