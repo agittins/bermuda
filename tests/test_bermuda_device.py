@@ -142,6 +142,296 @@ def test_scanner_resolves_wifi_mac_before_announcing(bermuda_scanner, mock_coord
     assert seen_at_announce == [wifi_mac]
 
 
+def _registry_device(device_id, config_entry_id, area_id, connections):
+    return SimpleNamespace(
+        id=device_id,
+        name=device_id,
+        name_by_user=None,
+        area_id=area_id,
+        config_entry_id=config_entry_id,
+        connections=connections,
+    )
+
+
+@pytest.mark.parametrize("own_device_first", [True, False])
+def test_scanner_area_is_not_hidden_by_bermudas_own_device(
+    bermuda_scanner, mock_coordinator, mock_scanner, own_device_first
+):
+    """Bermuda's own area-less device for a scanner must not hide the scanner's area.
+
+    Bermuda's per-scanner entities give it a registry device of its own, with
+    both the bluetooth and mac connections. Whether that device or the
+    bluetooth integration's came last in the lookup decided which one supplied
+    the area, so a local adaptor with an area could be reported as having none
+    - and differently from one start to the next.
+    """
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    bt_device = _registry_device("bt", "bluetooth_entry", "storage", {("bluetooth", "11:22:33:44:55:66")})
+    own_device = _registry_device(
+        "own", "bermuda_entry", None, {("bluetooth", "11:22:33:44:55:66"), ("mac", "11:22:33:44:55:66")}
+    )
+    devices = [own_device, bt_device] if own_device_first else [bt_device, own_device]
+    mock_coordinator.dr.async_get_devices.return_value = devices
+
+    with patch.object(bermuda_scanner, "_update_area_and_floor") as update_area:
+        bermuda_scanner.async_as_scanner_init(mock_scanner)
+
+    update_area.assert_called_once_with("storage")
+    assert bermuda_scanner.entry_id == "bt"
+
+
+def test_scanner_area_falls_back_to_bermudas_own_device(bermuda_scanner, mock_coordinator, mock_scanner):
+    """An area the user set on Bermuda's own device still counts when no other has one."""
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    mock_coordinator.dr.async_get_devices.return_value = [
+        _registry_device("bt", "bluetooth_entry", None, {("bluetooth", "11:22:33:44:55:66")}),
+        _registry_device("own", "bermuda_entry", "kitchen", {("bluetooth", "11:22:33:44:55:66")}),
+    ]
+
+    with patch.object(bermuda_scanner, "_update_area_and_floor") as update_area:
+        bermuda_scanner.async_as_scanner_init(mock_scanner)
+
+    update_area.assert_called_once_with("kitchen")
+    # The area came from our own device, which is not the scanner's entry_id, so
+    # it has to be tracked separately for its removal to be noticed.
+    assert bermuda_scanner.entry_id == "bt"
+    assert bermuda_scanner.scanner_devreg_ids == ["bt", "own"]
+
+
+def test_scanner_with_only_bermudas_own_device_still_resolves(bermuda_scanner, mock_coordinator, mock_scanner):
+    """If our own device is all the registry has, use it as before rather than failing."""
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    mock_coordinator.dr.async_get_devices.return_value = [
+        _registry_device("own", "bermuda_entry", "kitchen", {("bluetooth", "11:22:33:44:55:66")}),
+    ]
+
+    with patch.object(bermuda_scanner, "_update_area_and_floor") as update_area:
+        bermuda_scanner.async_as_scanner_init(mock_scanner)
+
+    update_area.assert_called_once_with("kitchen")
+    assert bermuda_scanner.entry_id == "own"
+
+
+@pytest.mark.parametrize("area_less_first", [True, False])
+def test_scanner_area_does_not_depend_on_the_order_of_matches(
+    bermuda_scanner, mock_coordinator, mock_scanner, area_less_first
+):
+    """With two matches of a kind, the one that has an area supplies it, whichever comes last."""
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    with_area = _registry_device("bt", "bluetooth_entry", "storage", {("bluetooth", "11:22:33:44:55:66")})
+    without_area = _registry_device("bt_alt", "bluetooth_entry", None, {("bluetooth", "11:22:33:44:55:67")})
+    devices = [without_area, with_area] if area_less_first else [with_area, without_area]
+    mock_coordinator.dr.async_get_devices.return_value = devices
+
+    with patch.object(bermuda_scanner, "_update_area_and_floor") as update_area:
+        bermuda_scanner.async_as_scanner_init(mock_scanner)
+
+    update_area.assert_called_once_with("storage")
+
+
+@pytest.mark.parametrize("exact_first", [True, False])
+def test_scanner_area_prefers_the_device_with_its_exact_address(
+    bermuda_scanner, mock_coordinator, mock_scanner, exact_first
+):
+    """When two matches of a kind both have an area, the choice is the same in any order."""
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    # "a" sorts first, so the exact address must be what decides this, not the id.
+    alternate = _registry_device("a", "bluetooth_entry", "hall", {("bluetooth", "11:22:33:44:55:67")})
+    exact = _registry_device("b", "bluetooth_entry", "storage", {("bluetooth", "11:22:33:44:55:66")})
+    mock_coordinator.dr.async_get_devices.return_value = [exact, alternate] if exact_first else [alternate, exact]
+
+    with patch.object(bermuda_scanner, "_update_area_and_floor") as update_area:
+        bermuda_scanner.async_as_scanner_init(mock_scanner)
+
+    update_area.assert_called_once_with("storage")
+
+
+@pytest.mark.parametrize("first_created_first", [True, False])
+def test_scanner_area_tie_is_broken_by_device_id(bermuda_scanner, mock_coordinator, mock_scanner, first_created_first):
+    """Two mac matches with areas, neither on the exact address: the lowest id wins, in any order.
+
+    This is a proxy that a router integration also lists by its ethernet mac.
+    """
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    esphome = _registry_device("1_esphome", "esphome_entry", "kitchen", {("mac", "11:22:33:44:55:64")})
+    router = _registry_device("2_router", "router_entry", "rack", {("mac", "11:22:33:44:55:67")})
+    bluetooth = _registry_device("3_bt", "bluetooth_entry", None, {("bluetooth", "11:22:33:44:55:66")})
+    others = [esphome, router] if first_created_first else [router, esphome]
+    mock_coordinator.dr.async_get_devices.return_value = [*others, bluetooth]
+
+    with patch.object(bermuda_scanner, "_update_area_and_floor") as update_area:
+        bermuda_scanner.async_as_scanner_init(mock_scanner)
+
+    update_area.assert_called_once_with("kitchen")
+
+
+def test_scanner_exact_address_match_ignores_case(mock_coordinator, mock_scanner):
+    """The registry stores bluetooth addresses in upper case, and ours is lower case."""
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    scanner = BermudaDevice(address="AA:BB:CC:DD:EE:F6", coordinator=mock_coordinator)
+    mock_coordinator.dr.async_get_devices.return_value = [
+        _registry_device("a", "bluetooth_entry", "hall", {("bluetooth", "AA:BB:CC:DD:EE:F7")}),
+        _registry_device("b", "bluetooth_entry", "storage", {("bluetooth", "AA:BB:CC:DD:EE:F6")}),
+    ]
+
+    with patch.object(scanner, "_update_area_and_floor") as update_area:
+        scanner.async_as_scanner_init(mock_scanner)
+
+    update_area.assert_called_once_with("storage")
+
+
+def test_scanner_shared_device_on_older_cores_is_not_treated_as_our_own(
+    bermuda_scanner, mock_coordinator, mock_scanner
+):
+    """Before devices were per config entry, ours was shared with the other integrations.
+
+    Such a device carries the real area and must be used as it always was. Only
+    a device that is Bermuda's alone is set aside.
+    """
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+
+    def _old_core_device(device_id, config_entries, area_id):
+        return SimpleNamespace(
+            id=device_id,
+            name=device_id,
+            name_by_user=None,
+            area_id=area_id,
+            config_entries=config_entries,
+            connections={("bluetooth", "11:22:33:44:55:66")},
+        )
+
+    shared = _old_core_device("shared", {"bluetooth_entry", "bermuda_entry"}, "storage")
+    assert bermuda_scanner._is_own_devreg_device(shared) is False
+    assert bermuda_scanner._is_own_devreg_device(_old_core_device("ours", {"bermuda_entry"}, None)) is True
+
+    mock_coordinator.dr.async_get_devices.return_value = [shared]
+    with patch.object(bermuda_scanner, "_update_area_and_floor") as update_area:
+        bermuda_scanner.async_as_scanner_init(mock_scanner)
+
+    update_area.assert_called_once_with("storage")
+    assert bermuda_scanner.entry_id == "shared"
+
+
+def test_scanner_keeps_a_name_the_user_gave_bermudas_own_device(bermuda_scanner, mock_coordinator, mock_scanner):
+    """Setting our own device aside must not drop a name the user gave it."""
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    bt_device = _registry_device("bt", "bluetooth_entry", "storage", {("bluetooth", "11:22:33:44:55:66")})
+    own_device = _registry_device("own", "bermuda_entry", None, {("mac", "11:22:33:44:55:66")})
+    own_device.name_by_user = "Office dongle"
+    mock_coordinator.dr.async_get_devices.return_value = [bt_device, own_device]
+
+    bermuda_scanner.async_as_scanner_init(mock_scanner)
+    assert bermuda_scanner.name_by_user == "Office dongle"
+
+    # ...but a name set on the bluetooth integration's device comes first, as before.
+    bt_device.name_by_user = "Server adaptor"
+    bermuda_scanner.async_as_scanner_init(mock_scanner, force=True)
+    assert bermuda_scanner.name_by_user == "Server adaptor"
+
+
+def test_scanner_entry_id_does_not_keep_a_removed_device(bermuda_scanner, mock_coordinator, mock_scanner):
+    """When the device behind entry_id goes, entry_id moves to one that is still there."""
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    bt_device = _registry_device("bt", "bluetooth_entry", "storage", {("bluetooth", "11:22:33:44:55:66")})
+    esphome = _registry_device("esphome", "esphome_entry", "storage", {("mac", "11:22:33:44:55:64")})
+    mock_coordinator.dr.async_get_devices.return_value = [bt_device, esphome]
+    bermuda_scanner.async_as_scanner_init(mock_scanner)
+    assert bermuda_scanner.entry_id == "bt"
+
+    mock_coordinator.dr.async_get_devices.return_value = [esphome]
+    bermuda_scanner.async_as_scanner_init(mock_scanner, force=True)
+
+    assert bermuda_scanner.entry_id == "esphome"
+
+
+@pytest.mark.parametrize("exact_first", [True, False])
+def test_scanner_bluetooth_device_choice_does_not_depend_on_order(
+    bermuda_scanner, mock_coordinator, mock_scanner, exact_first
+):
+    """With two bluetooth matches, the name, entry_id and address come from the same one in any order."""
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    alternate = _registry_device("a", "bluetooth_entry", None, {("bluetooth", "11:22:33:44:55:67")})
+    alternate.name_by_user = "Alternate"
+    exact = _registry_device("b", "bluetooth_entry", None, {("bluetooth", "11:22:33:44:55:66")})
+    exact.name_by_user = "Exact"
+    mock_coordinator.dr.async_get_devices.return_value = [exact, alternate] if exact_first else [alternate, exact]
+
+    bermuda_scanner.async_as_scanner_init(mock_scanner)
+
+    assert bermuda_scanner.entry_id == "b"
+    assert bermuda_scanner.name_by_user == "Exact"
+    assert bermuda_scanner.address_ble_mac == "11:22:33:44:55:66"
+    assert bermuda_scanner.unique_id == "11:22:33:44:55:66"
+
+
+def test_scanner_area_prefers_bluetooth_device_over_mac_device(bermuda_scanner, mock_coordinator, mock_scanner):
+    """The existing bluetooth-before-mac priority for the area is kept."""
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    mock_coordinator.dr.async_get_devices.return_value = [
+        _registry_device("bt", "bluetooth_entry", "storage", {("bluetooth", "11:22:33:44:55:66")}),
+        _registry_device("esphome", "esphome_entry", "kitchen", {("mac", "11:22:33:44:55:64")}),
+    ]
+
+    with patch.object(bermuda_scanner, "_update_area_and_floor") as update_area:
+        bermuda_scanner.async_as_scanner_init(mock_scanner)
+
+    update_area.assert_called_once_with("storage")
+
+
+def test_scanner_keeps_wifi_mac_known_only_to_bermudas_own_device(
+    bermuda_scanner, mock_coordinator, mock_remote_scanner
+):
+    """Setting our own device aside must not lose the mac that only it carries.
+
+    A remote scanner's per-scanner entities wait for its wifi mac, and the
+    scanner's unique_id is built from it. When no other integration lists a
+    mac for the scanner, keep using the one on our own device.
+    """
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    mock_coordinator.dr.async_get_devices.return_value = [
+        _registry_device("bt", "bluetooth_entry", "storage", {("bluetooth", "11:22:33:44:55:66")}),
+        _registry_device(
+            "own", "bermuda_entry", None, {("bluetooth", "11:22:33:44:55:66"), ("mac", "11:22:33:44:55:64")}
+        ),
+    ]
+
+    bermuda_scanner.async_as_scanner_init(mock_remote_scanner)
+
+    assert bermuda_scanner.address_wifi_mac == "11:22:33:44:55:64"
+    assert bermuda_scanner.unique_id == "11:22:33:44:55:64"
+    assert bermuda_scanner.entry_id == "bt"
+
+
+def test_scanner_prefers_another_integrations_mac_over_our_own(bermuda_scanner, mock_coordinator, mock_remote_scanner):
+    """A mac from ESPHome / Shelly still wins over whatever our own device carries."""
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    mock_coordinator.dr.async_get_devices.return_value = [
+        _registry_device("esphome", "esphome_entry", "kitchen", {("mac", "11:22:33:44:55:64")}),
+        _registry_device("own", "bermuda_entry", None, {("mac", "11:22:33:44:55:66")}),
+    ]
+
+    bermuda_scanner.async_as_scanner_init(mock_remote_scanner)
+
+    assert bermuda_scanner.address_wifi_mac == "11:22:33:44:55:64"
+
+
+def test_scanner_area_is_cleared_when_its_registry_devices_are_gone(bermuda_scanner, mock_coordinator, mock_scanner):
+    """Once no registry device is left for a scanner, it must not keep the old area."""
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    mock_coordinator.dr.async_get_devices.return_value = [
+        _registry_device("bt", "bluetooth_entry", "storage", {("bluetooth", "11:22:33:44:55:66")}),
+    ]
+    bermuda_scanner.async_as_scanner_init(mock_scanner)
+    bermuda_scanner.area_id = "storage"  # what the (mocked) area registry would have given us
+
+    mock_coordinator.dr.async_get_devices.return_value = []
+    bermuda_scanner.async_as_scanner_init(mock_scanner, force=True)
+
+    assert bermuda_scanner.area_id is None
+    assert bermuda_scanner.entry_id is None
+    assert bermuda_scanner.scanner_devreg_ids == []
+
+
 def test_async_as_scanner_update(bermuda_scanner, mock_scanner):
     """Test async_as_scanner_update method."""
     bermuda_scanner.async_as_scanner_update(mock_scanner)

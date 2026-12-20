@@ -135,6 +135,9 @@ class BermudaDevice:
         self.beacon_power: float | None = None
 
         self.entry_id: str | None = None  # used for scanner devices
+        # Every device registry entry a scanner was resolved from (ours included),
+        # so that we notice when any of them - not just entry_id - is removed.
+        self.scanner_devreg_ids: list[str] = []
         self.create_sensor: bool = False  # Create/update a sensor for this device
         self.create_sensor_done: bool = False  # Sensor should now exist
         self.create_tracker_done: bool = False  # device_tracker should now exist
@@ -345,9 +348,25 @@ class BermudaDevice:
             devreg_devices = dev_reg.async_get_devices(connections=connlist)
         else:
             devreg_devices = dev_reg.devices.get_entries(None, connections=connlist)
+        # Our own entities for a scanner (eg its max-radius control) give Bermuda
+        # a device of its own in the registry, carrying *both* connections. Since
+        # Home Assistant keeps one device per config entry, that is a separate
+        # device from the bluetooth / ESPHome / Shelly ones, and it has no area
+        # unless the user gives it one. If it were treated like the others it
+        # could, depending on the order the registry returns them in, stand in
+        # for the bluetooth integration's device and hide that device's area.
+        # So keep our own devices aside, and only fall back on them.
+        devreg_others = []
+        devreg_own = []
+        for devreg_device in devreg_devices:
+            (devreg_own if self._is_own_devreg_device(devreg_device) else devreg_others).append(devreg_device)
+        self.scanner_devreg_ids = [device.id for device in (*devreg_others, *devreg_own)]
+
+        devreg_primary = devreg_others or devreg_own
+
         devreg_count = 0  # can't len() an iterable.
         devreg_stringlist = ""  # for debug logging
-        for devreg_device in devreg_devices:
+        for devreg_device in devreg_primary:
             devreg_count += 1
             # _LOGGER.debug("DevregScanner: %s", devreg_device)
             devreg_stringlist += f"** {devreg_device.name_by_user or devreg_device.name}\n"
@@ -360,6 +379,34 @@ class BermudaDevice:
                     # ESPHome, Shelly
                     scanner_devreg_mac = devreg_device
                     scanner_devreg_mac_address = conn[1]
+
+        # Several bluetooth devices can match (the registry may hold one for an
+        # alternate address as well), and the loop above leaves us with whichever
+        # came last. Settle on one by the same rule as for the area, so that the
+        # name, entry_id and bluetooth address don't vary with the lookup order.
+        # (The mac device is left as it was: last match wins.)
+        _bt_devices = [
+            device for device in devreg_primary if any(conn[0] == "bluetooth" for conn in device.connections)
+        ]
+        if _bt_devices:
+            scanner_devreg_bt = min(_bt_devices, key=lambda device: self._devreg_device_rank(device, "bluetooth"))
+            _bt_addresses = sorted(conn[1].lower() for conn in scanner_devreg_bt.connections if conn[0] == "bluetooth")
+            scanner_devreg_bt_address = self.address if self.address in _bt_addresses else _bt_addresses[0]
+
+        if scanner_devreg_mac_address is None and devreg_others:
+            # No other integration knows this scanner by a mac. Our own device
+            # (set aside above) may still carry the one we used previously, and
+            # dropping it would leave a remote scanner without the wifi mac that
+            # its per-scanner entities wait for. Note that it is only as good as
+            # what we stored when our entities were set up: it is the scanner's
+            # own address if we never knew better, and it is not refreshed, so if
+            # the proxy's mac changed since and then stopped being listed, this
+            # is the old one until a restart. That narrow case is accepted here.
+            # Sorted, so that the choice doesn't depend on set ordering.
+            scanner_devreg_mac_address = next(
+                iter(sorted(conn[1] for device in devreg_own for conn in device.connections if conn[0] == "mac")),
+                None,
+            )
 
         if devreg_count not in (1, 2, 3):
             # We expect just the bt, or bt and another like esphome/shelly, or
@@ -380,6 +427,9 @@ class BermudaDevice:
                 self._hascanner.name,
                 self._hascanner.source,
             )
+            # Whatever area we held came from a device that is no longer there.
+            self.entry_id = None
+            self._update_area_and_floor(None)
             return
 
         # We found the device entry and have created our scannerdevice,
@@ -393,17 +443,28 @@ class BermudaDevice:
         _bt_name_by_user = None
         _mac_name_by_user = None
 
+        # Start afresh, or the id of a device that has since gone would linger.
+        self.entry_id = None
         if scanner_devreg_bt is not None:
-            _area_id = scanner_devreg_bt.area_id
             self.entry_id = scanner_devreg_bt.id
             _bt_name_by_user = scanner_devreg_bt.name_by_user
             _bt_name = scanner_devreg_bt.name
         if scanner_devreg_mac is not None:
             # Only apply if the bt device entry hasn't been applied:
-            _area_id = _area_id or scanner_devreg_mac.area_id
             self.entry_id = self.entry_id or scanner_devreg_mac.id
             _mac_name = scanner_devreg_mac.name
             _mac_name_by_user = scanner_devreg_mac.name_by_user
+
+        # The area: bluetooth devices first, then mac ones, and our own device
+        # only if none of those has one. There can be more than one match of a
+        # kind (an alternate address, or another integration listing the same
+        # mac), in an order we don't control, so the area must not simply come
+        # from whichever happened to be last.
+        _area_id = (
+            self._area_from_devreg_devices(devreg_primary, "bluetooth")
+            or self._area_from_devreg_devices(devreg_primary, "mac")
+            or self._area_from_devreg_devices(devreg_own)
+        )
 
         # As of ESPHome 2025.3.0 (via aioesphomeapi 29.3.1) ESPHome proxies now
         # report their BLE MAC address instead of their WIFI MAC in the hascanner
@@ -435,11 +496,63 @@ class BermudaDevice:
         # autogenerated name over that.
         self.name_devreg = _mac_name or _bt_name
         # Bluetooth device reg is newer, so use the user-given name there if it exists.
-        self.name_by_user = _bt_name_by_user or _mac_name_by_user
+        # A name the user gave our own device still counts, if the others have
+        # none. (Only that: our device's default name is just a copy of ours.)
+        _own_name_by_user = next(
+            iter(sorted(device.name_by_user for device in devreg_own if device.name_by_user)),
+            None,
+        )
+        self.name_by_user = _bt_name_by_user or _mac_name_by_user or _own_name_by_user
         # Apply any name changes.
         self.make_name()
 
         self._update_area_and_floor(_area_id)
+
+    def _area_from_devreg_devices(self, devreg_devices, conn_type: str | None = None) -> str | None:
+        """
+        Return the area of one of the given registry devices, or None if none has one.
+
+        Only devices with a connection of conn_type are considered, if it is
+        given. Should several have an area, one holding the scanner's exact
+        address is preferred over one matched on a neighbouring address. That
+        mostly tells bluetooth devices apart, as a proxy's wifi or ethernet mac
+        is rarely the address it scans from. Failing that it is the lowest
+        device id: arbitrary, but the same every time.
+        """
+        candidates = [
+            devreg_device
+            for devreg_device in devreg_devices
+            if devreg_device.area_id is not None
+            and (conn_type is None or any(connection[0] == conn_type for connection in devreg_device.connections))
+        ]
+        if not candidates:
+            return None
+        return min(candidates, key=lambda devreg_device: self._devreg_device_rank(devreg_device, conn_type)).area_id
+
+    def _devreg_device_rank(self, devreg_device, conn_type: str | None = None) -> tuple[bool, str]:
+        """
+        Sort key for choosing between registry devices that match a scanner.
+
+        Lowest wins: a device holding the scanner's exact address (in a
+        connection of conn_type, if given) before one matched on a neighbouring
+        address, and after that the lowest device id.
+        """
+        exact = any(
+            (conn_type is None or connection[0] == conn_type) and str(connection[1]).lower() == self.address
+            for connection in devreg_device.connections
+        )
+        return (not exact, str(devreg_device.id))
+
+    def _is_own_devreg_device(self, devreg_device) -> bool:
+        """Whether a device registry entry belongs (only) to Bermuda's own config entry."""
+        config_entry = self._coordinator.config_entry
+        if config_entry is None:
+            return False
+        if hasattr(devreg_device, "config_entry_id"):
+            # Home Assistant 2026.x: one device per config entry.
+            return devreg_device.config_entry_id == config_entry.entry_id
+        # Earlier cores share one device between the config entries that claim it.
+        return getattr(devreg_device, "config_entries", None) == {config_entry.entry_id}
 
     def _update_area_and_floor(self, area_id: str | None):
         """Given an area_id, update the area and floor properties."""
