@@ -380,13 +380,29 @@ class BermudaDevice:
                     scanner_devreg_mac = devreg_device
                     scanner_devreg_mac_address = conn[1]
 
+        # Several bluetooth devices can match (the registry may hold one for an
+        # alternate address as well), and the loop above leaves us with whichever
+        # came last. Settle on one by the same rule as for the area, so that the
+        # name, entry_id and bluetooth address don't vary with the lookup order.
+        # (The mac device is left as it was: last match wins.)
+        _bt_devices = [
+            device for device in devreg_primary if any(conn[0] == "bluetooth" for conn in device.connections)
+        ]
+        if _bt_devices:
+            scanner_devreg_bt = min(_bt_devices, key=lambda device: self._devreg_device_rank(device, "bluetooth"))
+            _bt_addresses = sorted(conn[1].lower() for conn in scanner_devreg_bt.connections if conn[0] == "bluetooth")
+            scanner_devreg_bt_address = self.address if self.address in _bt_addresses else _bt_addresses[0]
+
         if scanner_devreg_mac_address is None and devreg_others:
             # No other integration knows this scanner by a mac. Our own device
             # (set aside above) may still carry the one we used previously, and
             # dropping it would leave a remote scanner without the wifi mac that
             # its per-scanner entities wait for. Note that it is only as good as
-            # what we stored: it is the scanner's own address if we never knew
-            # better. Sorted, so that the choice doesn't depend on set ordering.
+            # what we stored when our entities were set up: it is the scanner's
+            # own address if we never knew better, and it is not refreshed, so if
+            # the proxy's mac changed since and then stopped being listed, this
+            # is the old one until a restart. That narrow case is accepted here.
+            # Sorted, so that the choice doesn't depend on set ordering.
             scanner_devreg_mac_address = next(
                 iter(sorted(conn[1] for device in devreg_own for conn in device.connections if conn[0] == "mac")),
                 None,
@@ -503,23 +519,29 @@ class BermudaDevice:
         is rarely the address it scans from. Failing that it is the lowest
         device id: arbitrary, but the same every time.
         """
-
-        def _is_candidate(connection) -> bool:
-            return conn_type is None or connection[0] == conn_type
-
-        def _rank(devreg_device) -> tuple[bool, str]:
-            exact = any(
-                _is_candidate(connection) and str(connection[1]).lower() == self.address
-                for connection in devreg_device.connections
-            )
-            return (not exact, str(devreg_device.id))
-
         candidates = [
             devreg_device
             for devreg_device in devreg_devices
-            if devreg_device.area_id is not None and any(map(_is_candidate, devreg_device.connections))
+            if devreg_device.area_id is not None
+            and (conn_type is None or any(connection[0] == conn_type for connection in devreg_device.connections))
         ]
-        return min(candidates, key=_rank).area_id if candidates else None
+        if not candidates:
+            return None
+        return min(candidates, key=lambda devreg_device: self._devreg_device_rank(devreg_device, conn_type)).area_id
+
+    def _devreg_device_rank(self, devreg_device, conn_type: str | None = None) -> tuple[bool, str]:
+        """
+        Sort key for choosing between registry devices that match a scanner.
+
+        Lowest wins: a device holding the scanner's exact address (in a
+        connection of conn_type, if given) before one matched on a neighbouring
+        address, and after that the lowest device id.
+        """
+        exact = any(
+            (conn_type is None or connection[0] == conn_type) and str(connection[1]).lower() == self.address
+            for connection in devreg_device.connections
+        )
+        return (not exact, str(devreg_device.id))
 
     def _is_own_devreg_device(self, devreg_device) -> bool:
         """Whether a device registry entry belongs (only) to Bermuda's own config entry."""

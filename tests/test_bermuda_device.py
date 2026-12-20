@@ -344,6 +344,26 @@ def test_scanner_entry_id_does_not_keep_a_removed_device(bermuda_scanner, mock_c
     assert bermuda_scanner.entry_id == "esphome"
 
 
+@pytest.mark.parametrize("exact_first", [True, False])
+def test_scanner_bluetooth_device_choice_does_not_depend_on_order(
+    bermuda_scanner, mock_coordinator, mock_scanner, exact_first
+):
+    """With two bluetooth matches, the name, entry_id and address come from the same one in any order."""
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    alternate = _registry_device("a", "bluetooth_entry", None, {("bluetooth", "11:22:33:44:55:67")})
+    alternate.name_by_user = "Alternate"
+    exact = _registry_device("b", "bluetooth_entry", None, {("bluetooth", "11:22:33:44:55:66")})
+    exact.name_by_user = "Exact"
+    mock_coordinator.dr.async_get_devices.return_value = [exact, alternate] if exact_first else [alternate, exact]
+
+    bermuda_scanner.async_as_scanner_init(mock_scanner)
+
+    assert bermuda_scanner.entry_id == "b"
+    assert bermuda_scanner.name_by_user == "Exact"
+    assert bermuda_scanner.address_ble_mac == "11:22:33:44:55:66"
+    assert bermuda_scanner.unique_id == "11:22:33:44:55:66"
+
+
 def test_scanner_area_prefers_bluetooth_device_over_mac_device(bermuda_scanner, mock_coordinator, mock_scanner):
     """The existing bluetooth-before-mac priority for the area is kept."""
     mock_coordinator.config_entry.entry_id = "bermuda_entry"
