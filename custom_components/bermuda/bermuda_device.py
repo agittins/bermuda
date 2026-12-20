@@ -345,9 +345,22 @@ class BermudaDevice:
             devreg_devices = dev_reg.async_get_devices(connections=connlist)
         else:
             devreg_devices = dev_reg.devices.get_entries(None, connections=connlist)
+        # Our own entities for a scanner (eg its max-radius control) give Bermuda
+        # a device of its own in the registry, carrying *both* connections. Since
+        # Home Assistant keeps one device per config entry, that is a separate
+        # device from the bluetooth / ESPHome / Shelly ones, and it has no area
+        # unless the user gives it one. If it were treated like the others it
+        # could, depending on the order the registry returns them in, stand in
+        # for the bluetooth integration's device and hide that device's area.
+        # So keep our own devices aside, and only fall back on them.
+        devreg_others = []
+        devreg_own = []
+        for devreg_device in devreg_devices:
+            (devreg_own if self._is_own_devreg_device(devreg_device) else devreg_others).append(devreg_device)
+
         devreg_count = 0  # can't len() an iterable.
         devreg_stringlist = ""  # for debug logging
-        for devreg_device in devreg_devices:
+        for devreg_device in devreg_others or devreg_own:
             devreg_count += 1
             # _LOGGER.debug("DevregScanner: %s", devreg_device)
             devreg_stringlist += f"** {devreg_device.name_by_user or devreg_device.name}\n"
@@ -404,6 +417,9 @@ class BermudaDevice:
             self.entry_id = self.entry_id or scanner_devreg_mac.id
             _mac_name = scanner_devreg_mac.name
             _mac_name_by_user = scanner_devreg_mac.name_by_user
+        if _area_id is None:
+            # Neither has an area, so honour one set on our own device, if any.
+            _area_id = next((device.area_id for device in devreg_own if device.area_id is not None), None)
 
         # As of ESPHome 2025.3.0 (via aioesphomeapi 29.3.1) ESPHome proxies now
         # report their BLE MAC address instead of their WIFI MAC in the hascanner
@@ -440,6 +456,17 @@ class BermudaDevice:
         self.make_name()
 
         self._update_area_and_floor(_area_id)
+
+    def _is_own_devreg_device(self, devreg_device) -> bool:
+        """Whether a device registry entry belongs (only) to Bermuda's own config entry."""
+        config_entry = self._coordinator.config_entry
+        if config_entry is None:
+            return False
+        if hasattr(devreg_device, "config_entry_id"):
+            # Home Assistant 2026.x: one device per config entry.
+            return devreg_device.config_entry_id == config_entry.entry_id
+        # Earlier cores share one device between the config entries that claim it.
+        return getattr(devreg_device, "config_entries", None) == {config_entry.entry_id}
 
     def _update_area_and_floor(self, area_id: str | None):
         """Given an area_id, update the area and floor properties."""

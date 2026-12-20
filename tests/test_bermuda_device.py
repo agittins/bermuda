@@ -142,6 +142,72 @@ def test_scanner_resolves_wifi_mac_before_announcing(bermuda_scanner, mock_coord
     assert seen_at_announce == [wifi_mac]
 
 
+def _registry_device(device_id, config_entry_id, area_id, connections):
+    return SimpleNamespace(
+        id=device_id,
+        name=device_id,
+        name_by_user=None,
+        area_id=area_id,
+        config_entry_id=config_entry_id,
+        connections=connections,
+    )
+
+
+@pytest.mark.parametrize("own_device_first", [True, False])
+def test_scanner_area_is_not_hidden_by_bermudas_own_device(
+    bermuda_scanner, mock_coordinator, mock_scanner, own_device_first
+):
+    """Bermuda's own area-less device for a scanner must not hide the scanner's area.
+
+    Bermuda's per-scanner entities give it a registry device of its own, with
+    both the bluetooth and mac connections. Whether that device or the
+    bluetooth integration's came last in the lookup decided which one supplied
+    the area, so a local adaptor with an area could be reported as having none
+    - and differently from one start to the next.
+    """
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    bt_device = _registry_device("bt", "bluetooth_entry", "storage", {("bluetooth", "11:22:33:44:55:66")})
+    own_device = _registry_device(
+        "own", "bermuda_entry", None, {("bluetooth", "11:22:33:44:55:66"), ("mac", "11:22:33:44:55:66")}
+    )
+    devices = [own_device, bt_device] if own_device_first else [bt_device, own_device]
+    mock_coordinator.dr.async_get_devices.return_value = devices
+
+    with patch.object(bermuda_scanner, "_update_area_and_floor") as update_area:
+        bermuda_scanner.async_as_scanner_init(mock_scanner)
+
+    update_area.assert_called_once_with("storage")
+    assert bermuda_scanner.entry_id == "bt"
+
+
+def test_scanner_area_falls_back_to_bermudas_own_device(bermuda_scanner, mock_coordinator, mock_scanner):
+    """An area the user set on Bermuda's own device still counts when no other has one."""
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    mock_coordinator.dr.async_get_devices.return_value = [
+        _registry_device("bt", "bluetooth_entry", None, {("bluetooth", "11:22:33:44:55:66")}),
+        _registry_device("own", "bermuda_entry", "kitchen", {("bluetooth", "11:22:33:44:55:66")}),
+    ]
+
+    with patch.object(bermuda_scanner, "_update_area_and_floor") as update_area:
+        bermuda_scanner.async_as_scanner_init(mock_scanner)
+
+    update_area.assert_called_once_with("kitchen")
+
+
+def test_scanner_with_only_bermudas_own_device_still_resolves(bermuda_scanner, mock_coordinator, mock_scanner):
+    """If our own device is all the registry has, use it as before rather than failing."""
+    mock_coordinator.config_entry.entry_id = "bermuda_entry"
+    mock_coordinator.dr.async_get_devices.return_value = [
+        _registry_device("own", "bermuda_entry", "kitchen", {("bluetooth", "11:22:33:44:55:66")}),
+    ]
+
+    with patch.object(bermuda_scanner, "_update_area_and_floor") as update_area:
+        bermuda_scanner.async_as_scanner_init(mock_scanner)
+
+    update_area.assert_called_once_with("kitchen")
+    assert bermuda_scanner.entry_id == "own"
+
+
 def test_async_as_scanner_update(bermuda_scanner, mock_scanner):
     """Test async_as_scanner_update method."""
     bermuda_scanner.async_as_scanner_update(mock_scanner)
