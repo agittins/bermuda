@@ -135,6 +135,9 @@ class BermudaDevice:
         self.beacon_power: float | None = None
 
         self.entry_id: str | None = None  # used for scanner devices
+        # Every device registry entry a scanner was resolved from (ours included),
+        # so that we notice when any of them - not just entry_id - is removed.
+        self.scanner_devreg_ids: list[str] = []
         self.create_sensor: bool = False  # Create/update a sensor for this device
         self.create_sensor_done: bool = False  # Sensor should now exist
         self.create_tracker_done: bool = False  # device_tracker should now exist
@@ -357,6 +360,7 @@ class BermudaDevice:
         devreg_own = []
         for devreg_device in devreg_devices:
             (devreg_own if self._is_own_devreg_device(devreg_device) else devreg_others).append(devreg_device)
+        self.scanner_devreg_ids = [device.id for device in (*devreg_others, *devreg_own)]
 
         devreg_count = 0  # can't len() an iterable.
         devreg_stringlist = ""  # for debug logging

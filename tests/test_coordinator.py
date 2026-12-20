@@ -93,6 +93,34 @@ def test_handle_devreg_malformed_identifier():
     assert coordinator._scanner_init_pending is True
 
 
+@pytest.mark.parametrize(
+    ("removed", "expect_refresh"),
+    [
+        ("bt", True),  # the scanner's entry_id
+        ("own", True),  # another device it was resolved from, eg the one supplying its area
+        ("unrelated", False),
+    ],
+)
+def test_handle_devreg_removal_of_any_scanner_device_refreshes_scanners(removed, expect_refresh):
+    """Removing any registry device a scanner was resolved from must refresh the scanners.
+
+    A scanner's area can come from a device other than its entry_id (Bermuda's
+    own device, when no other has an area). Only entry_id used to be checked, so
+    removing that device left its area on the scanner until a restart.
+    """
+    scanner = SimpleNamespace(name="Proxy", entry_id="bt", scanner_devreg_ids=["bt", "own"])
+    coordinator = SimpleNamespace(
+        get_scanners=[scanner],
+        _scanner_init_pending=False,
+        _do_private_device_init=False,
+    )
+    event = SimpleNamespace(data={"action": "remove", "device_id": removed})
+
+    BermudaDataUpdateCoordinator.handle_devreg_changes(coordinator, event)
+
+    assert coordinator._scanner_init_pending is expect_refresh
+
+
 def _scanner_coordinator(scanners, known):
     """A stand-in coordinator whose bluetooth manager reports `scanners`."""
     devices = {}

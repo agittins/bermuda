@@ -480,7 +480,10 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         elif ev.data["action"] == "remove":
             device_found = False
             for scanner in self.get_scanners:
-                if scanner.entry_id == device_id:
+                # Any of the devices a scanner was resolved from may have supplied
+                # its area or name - including one that isn't its entry_id, such
+                # as our own device when it is the only one with an area.
+                if scanner.entry_id == device_id or device_id in scanner.scanner_devreg_ids:
                     _LOGGER.debug(
                         "Scanner %s removed, trigger update of scanners",
                         scanner.name,

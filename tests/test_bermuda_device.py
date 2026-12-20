@@ -192,6 +192,10 @@ def test_scanner_area_falls_back_to_bermudas_own_device(bermuda_scanner, mock_co
         bermuda_scanner.async_as_scanner_init(mock_scanner)
 
     update_area.assert_called_once_with("kitchen")
+    # The area came from our own device, which is not the scanner's entry_id, so
+    # it has to be tracked separately for its removal to be noticed.
+    assert bermuda_scanner.entry_id == "bt"
+    assert bermuda_scanner.scanner_devreg_ids == ["bt", "own"]
 
 
 def test_scanner_with_only_bermudas_own_device_still_resolves(bermuda_scanner, mock_coordinator, mock_scanner):
