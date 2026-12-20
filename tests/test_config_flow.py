@@ -172,6 +172,58 @@ async def test_options_flow_excludescanners_can_be_emptied(hass: HomeAssistant, 
     assert setup_bermuda_entry.runtime_data.coordinator._excluded_scanners == frozenset()
 
 
+async def test_options_flow_keeps_an_exclusion_made_while_it_was_open(
+    hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry
+):
+    """Saving other options must not write back an old list of excluded scanners.
+
+    The flow works on a copy of the options taken when it was opened, and a
+    scanner's repair can exclude that scanner in the meantime.
+    """
+    result = await hass.config_entries.options.async_init(setup_bermuda_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"next_step_id": "globalopts"}
+    )
+
+    # Meanwhile, the repair excludes a scanner.
+    hass.config_entries.async_update_entry(setup_bermuda_entry, options={CONF_EXCLUDED_SCANNERS: ["aa:bb:cc:dd:ee:02"]})
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_configure(result["flow_id"], user_input=MOCK_OPTIONS_GLOBALS)
+
+    assert result.get("type") == FlowResultType.CREATE_ENTRY
+    assert setup_bermuda_entry.options == {**MOCK_OPTIONS_GLOBALS, CONF_EXCLUDED_SCANNERS: ["aa:bb:cc:dd:ee:02"]}
+
+
+async def test_options_flow_excludescanners_keeps_an_exclusion_made_while_it_was_open(
+    hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry
+):
+    """The Exclude Scanners step only removes scanners the user was shown and deselected."""
+    hass.config_entries.async_update_entry(
+        setup_bermuda_entry, options={CONF_EXCLUDED_SCANNERS: ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"]}
+    )
+    await hass.async_block_till_done()
+    result = await hass.config_entries.options.async_init(setup_bermuda_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"next_step_id": "excludescanners"}
+    )
+
+    # Meanwhile, the repair excludes a third scanner.
+    hass.config_entries.async_update_entry(
+        setup_bermuda_entry,
+        options={CONF_EXCLUDED_SCANNERS: ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "aa:bb:cc:dd:ee:03"]},
+    )
+    await hass.async_block_till_done()
+
+    # The user deselects the second one, of the two they were shown.
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={CONF_EXCLUDED_SCANNERS: ["aa:bb:cc:dd:ee:01"]}
+    )
+
+    assert result.get("type") == FlowResultType.CREATE_ENTRY
+    assert setup_bermuda_entry.options == {CONF_EXCLUDED_SCANNERS: ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:03"]}
+
+
 def _fake_scanners() -> list[SimpleNamespace]:
     """
     Scanners deliberately listed in neither name nor distance order.
