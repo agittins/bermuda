@@ -116,8 +116,15 @@
   },
   "issues": {
     "scanner_without_area": {
-      "title": "Certains proxys Bluetooth n'ont pas de ZONE",
-      "description": "Pour fonctionner correctement, Bermuda exige que tous les proxys Bluetooth aient une zone valide attribuée. Attribuez une zone en ouvrant la page de chaque proxy (via `Paramètres > Appareils et services`) et en cliquant sur l'icône crayon en haut à droite. Les proxys suivants n'ont pas de zone attribuée :\n\n{scannerlist}"
+      "title": "Le proxy Bluetooth {scanner} n'a pas de ZONE",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Proxy Bluetooth sans ZONE",
+            "description": "Pour fonctionner correctement, Bermuda exige que chaque proxy Bluetooth qu'il utilise ait une zone valide attribuée, et celui-ci n'en a pas :\n\n**{scanner}**\n\nPour continuer à utiliser ce proxy, fermez cette fenêtre et attribuez-lui une zone : ouvrez la page du proxy (via `Paramètres > Appareils et services`) et cliquez sur l'icône crayon en haut à droite. Cette réparation disparaîtra alors d'elle-même.\n\nSi Bermuda ne doit pas du tout utiliser ce proxy, cliquez sur `Valider` pour l'exclure. Un proxy exclu est entièrement ignoré par Bermuda, et vous pouvez le réintégrer via `Exclude Scanners` dans la configuration de Bermuda."
+          }
+        }
+      }
     }
   }
 }

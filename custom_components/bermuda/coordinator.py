@@ -207,7 +207,8 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         self.fr = fr.async_get(self.hass)
         self.have_floors: bool = self.init_floors()
 
-        self._scanners_without_areas: list[str] | None = None  # Tracks any proxies that don't have an area assigned.
+        # Tracks any proxies that don't have an area assigned, as {address: name}.
+        self._scanners_without_areas: dict[str, str] | None = None
 
         # Track the list of Private BLE devices, noting their entity id
         # and current "last address".
@@ -1614,8 +1615,8 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
 
         self._async_purge_removed_scanners()
 
-        # So we can raise a single repair listing all area-less scanners:
-        _scanners_without_areas: list[str] = []
+        # So we can raise a repair for each area-less scanner, as {address: name}:
+        _scanners_without_areas: dict[str, str] = {}
 
         # Find active HaBaseScanners in the backend and treat that as our
         # authoritative source of truth.
@@ -1626,7 +1627,7 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             bermuda_scanner.async_as_scanner_init(hascanner, force=force)
 
             if bermuda_scanner.area_id is None:
-                _scanners_without_areas.append(f"{bermuda_scanner.name} [{bermuda_scanner.address}]")
+                _scanners_without_areas[scanner_address] = f"{bermuda_scanner.name} [{scanner_address}]"
         self._async_manage_repair_scanners_without_areas(_scanners_without_areas)
 
     def _async_purge_removed_scanners(self):
@@ -1642,33 +1643,55 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             _LOGGER.info("Demoting ex-scanner %s", self.devices[address].name)
             self.devices[address].async_as_scanner_nolonger()
 
-    def _async_manage_repair_scanners_without_areas(self, scannerlist: list[str]):
+    def _async_manage_repair_scanners_without_areas(self, scanners: dict[str, str]):
         """
-        Raise a repair for any scanners that lack an area assignment.
+        Raise a repair for each scanner that lacks an area assignment.
 
-        This function will take care of ensuring a repair is (re)raised
-        or cleared (if the list is empty) when given a list of area-less scanner names.
+        Given {address: friendly name} of the scanners currently missing an
+        area, this ensures each has its own repair, and clears the repairs of
+        scanners that are no longer in that state (given an area, excluded, or
+        gone). Each repair is fixable: its fix flow excludes that scanner.
 
-        scannerlist should contain a friendly string to name each scanner missing an area.
+        Repairs that are still valid are left alone rather than re-created, so
+        that one the user has chosen to ignore stays ignored.
         """
-        if self._scanners_without_areas != scannerlist:
-            self._scanners_without_areas = scannerlist
-            # Clear any existing repair, because it's either resolved now (empty list) or we need to re-issue
-            # the repair in order to update the scanner list (re-calling doesn't update it).
-            ir.async_delete_issue(self.hass, DOMAIN, REPAIR_SCANNER_WITHOUT_AREA)
+        if self._scanners_without_areas == scanners:
+            return
 
-            if self._scanners_without_areas and len(self._scanners_without_areas) != 0:
-                ir.async_create_issue(
-                    self.hass,
-                    DOMAIN,
-                    REPAIR_SCANNER_WITHOUT_AREA,
-                    translation_key=REPAIR_SCANNER_WITHOUT_AREA,
-                    translation_placeholders={
-                        "scannerlist": "".join(f"- {name}\n" for name in self._scanners_without_areas),
-                    },
-                    severity=ir.IssueSeverity.ERROR,
-                    is_fixable=False,
-                )
+        if self._scanners_without_areas is None:
+            # Our first pass. The entry may have just been reloaded (which is how
+            # an exclusion takes effect), so pick up whatever the previous
+            # coordinator raised. This also sweeps away the single combined
+            # repair that earlier versions used.
+            previous_ids = {
+                issue_id
+                for domain, issue_id in ir.async_get(self.hass).issues
+                if domain == DOMAIN and issue_id.startswith(REPAIR_SCANNER_WITHOUT_AREA)
+            }
+            previous: dict[str, str] = {}
+        else:
+            previous = self._scanners_without_areas
+            previous_ids = {f"{REPAIR_SCANNER_WITHOUT_AREA}_{address}" for address in previous}
+
+        current_ids = {f"{REPAIR_SCANNER_WITHOUT_AREA}_{address}" for address in scanners}
+        for issue_id in previous_ids - current_ids:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+
+        for address, name in scanners.items():
+            if previous.get(address) == name:
+                continue
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                f"{REPAIR_SCANNER_WITHOUT_AREA}_{address}",
+                translation_key=REPAIR_SCANNER_WITHOUT_AREA,
+                translation_placeholders={"scanner": name},
+                data={"address": address},
+                severity=ir.IssueSeverity.ERROR,
+                is_fixable=True,
+            )
+
+        self._scanners_without_areas = dict(scanners)
 
     # *** Not required now that we don't reload for scanners.
     # @callback

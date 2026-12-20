@@ -127,8 +127,15 @@
   },
   "issues": {
     "scanner_without_area": {
-      "title": "Some Bluetooth Proxies don't have an AREA",
-      "description": "Bermuda requires all bluetooth proxies to have a valid area assigned in order to work correctly. Assign an area by visiting each proxy's device page (via `Devices and Services`), and click the pencil icon in the top-right to assign an area. If a proxy should not be used by Bermuda at all, you can instead exclude it under `Exclude Scanners` in Bermuda's configuration. The following proxies are missing an area assignment:\n\n{scannerlist}"
+      "title": "Bluetooth proxy {scanner} doesn't have an AREA",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Bluetooth proxy without an AREA",
+            "description": "Bermuda requires each bluetooth proxy it uses to have a valid area assigned in order to work correctly, and this one has none:\n\n**{scanner}**\n\nTo keep using this proxy, close this dialog and assign it an area: visit the proxy's device page (via `Devices and Services`) and click the pencil icon in the top-right. This repair will then clear by itself.\n\nIf Bermuda should not use this proxy at all, click `Submit` to exclude it. An excluded proxy is ignored entirely by Bermuda, and you can include it again under `Exclude Scanners` in Bermuda's configuration."
+          }
+        }
+      }
     }
   }
 }

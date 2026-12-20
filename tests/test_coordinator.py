@@ -130,7 +130,7 @@ def test_rebuild_scanner_list_force_rereads_an_unchanged_set():
     (device,) = coordinator.devices.values()
     device.async_as_scanner_init.assert_called_once_with(scanner, force=True)
     # ...and the "scanners without an area" repair is re-evaluated.
-    coordinator._async_manage_repair_scanners_without_areas.assert_called_once_with([])
+    coordinator._async_manage_repair_scanners_without_areas.assert_called_once_with({})
 
 
 def test_rebuild_scanner_list_force_updates_area_and_repair_from_registry():
@@ -167,7 +167,7 @@ def test_rebuild_scanner_list_force_updates_area_and_repair_from_registry():
     coordinator.dr = SimpleNamespace(async_get_devices=MagicMock(return_value=[registry_entry]))
 
     repair_calls = coordinator._async_manage_repair_scanners_without_areas
-    area_less = ["Proxy from registry [aa:bb:cc:dd:ee:04]"]
+    area_less = {"aa:bb:cc:dd:ee:04": "Proxy from registry [aa:bb:cc:dd:ee:04]"}
 
     # None -> kitchen -> None, forced each time, with no scanner replacement.
     registry_entry.area_id = None
@@ -179,7 +179,7 @@ def test_rebuild_scanner_list_force_updates_area_and_repair_from_registry():
     registry_entry.area_id = "kitchen"
     BermudaDataUpdateCoordinator._rebuild_scanner_list(coordinator, force=True)
     assert device.area_id == "kitchen"
-    repair_calls.assert_called_with([])
+    repair_calls.assert_called_with({})
 
     registry_entry.area_id = None
     BermudaDataUpdateCoordinator._rebuild_scanner_list(coordinator, force=True)
@@ -211,7 +211,7 @@ def test_rebuild_scanner_list_ignores_excluded_scanners():
     assert coordinator._hascanners == {kept}
     coordinator.devices["aa:bb:cc:dd:ee:01"].async_as_scanner_init.assert_called_once_with(kept, force=True)
     coordinator.devices["aa:bb:cc:dd:ee:02"].async_as_scanner_init.assert_not_called()
-    coordinator._async_manage_repair_scanners_without_areas.assert_called_once_with([])
+    coordinator._async_manage_repair_scanners_without_areas.assert_called_once_with({})
 
 
 def test_rebuild_scanner_list_excluded_scanner_is_not_a_roster_change():
