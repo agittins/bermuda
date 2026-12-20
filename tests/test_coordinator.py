@@ -93,7 +93,7 @@ def test_handle_devreg_malformed_identifier():
     assert coordinator._scanner_init_pending is True
 
 
-def _scanner_coordinator(scanners, known):
+def _scanner_coordinator(scanners, known, excluded=()):
     """A stand-in coordinator whose bluetooth manager reports `scanners`."""
     devices = {}
 
@@ -103,6 +103,7 @@ def _scanner_coordinator(scanners, known):
     return SimpleNamespace(
         _manager=SimpleNamespace(async_current_scanners=lambda: set(scanners)),
         _hascanners=set(known),
+        _excluded_scanners=frozenset(excluded),
         _scanner_init_pending=False,
         _async_purge_removed_scanners=MagicMock(),
         _async_manage_repair_scanners_without_areas=MagicMock(),
@@ -129,7 +130,7 @@ def test_rebuild_scanner_list_force_rereads_an_unchanged_set():
     (device,) = coordinator.devices.values()
     device.async_as_scanner_init.assert_called_once_with(scanner, force=True)
     # ...and the "scanners without an area" repair is re-evaluated.
-    coordinator._async_manage_repair_scanners_without_areas.assert_called_once_with([])
+    coordinator._async_manage_repair_scanners_without_areas.assert_called_once_with({})
 
 
 def test_rebuild_scanner_list_force_updates_area_and_repair_from_registry():
@@ -166,7 +167,7 @@ def test_rebuild_scanner_list_force_updates_area_and_repair_from_registry():
     coordinator.dr = SimpleNamespace(async_get_devices=MagicMock(return_value=[registry_entry]))
 
     repair_calls = coordinator._async_manage_repair_scanners_without_areas
-    area_less = ["Proxy from registry [aa:bb:cc:dd:ee:04]"]
+    area_less = {"aa:bb:cc:dd:ee:04": "Proxy from registry [aa:bb:cc:dd:ee:04]"}
 
     # None -> kitchen -> None, forced each time, with no scanner replacement.
     registry_entry.area_id = None
@@ -178,7 +179,7 @@ def test_rebuild_scanner_list_force_updates_area_and_repair_from_registry():
     registry_entry.area_id = "kitchen"
     BermudaDataUpdateCoordinator._rebuild_scanner_list(coordinator, force=True)
     assert device.area_id == "kitchen"
-    repair_calls.assert_called_with([])
+    repair_calls.assert_called_with({})
 
     registry_entry.area_id = None
     BermudaDataUpdateCoordinator._rebuild_scanner_list(coordinator, force=True)
@@ -195,6 +196,55 @@ def test_rebuild_scanner_list_still_notices_a_new_scanner_unforced():
     assert len(coordinator.devices) == 2
     for device in coordinator.devices.values():
         assert device.async_as_scanner_init.call_args.kwargs == {"force": False}
+
+
+def test_rebuild_scanner_list_ignores_excluded_scanners():
+    """An excluded scanner never becomes a Bermuda scanner, nor raises the area repair."""
+    kept = MagicMock(source="AA:BB:CC:DD:EE:01")
+    excluded = MagicMock(source="AA:BB:CC:DD:EE:02")
+    coordinator = _scanner_coordinator({kept, excluded}, known=set(), excluded={"aa:bb:cc:dd:ee:02"})
+    # The excluded scanner has no area, which would otherwise be reported.
+    coordinator.devices["aa:bb:cc:dd:ee:02"] = MagicMock(area_id=None, address="aa:bb:cc:dd:ee:02")
+
+    BermudaDataUpdateCoordinator._rebuild_scanner_list(coordinator, force=True)
+
+    assert coordinator._hascanners == {kept}
+    coordinator.devices["aa:bb:cc:dd:ee:01"].async_as_scanner_init.assert_called_once_with(kept, force=True)
+    coordinator.devices["aa:bb:cc:dd:ee:02"].async_as_scanner_init.assert_not_called()
+    coordinator._async_manage_repair_scanners_without_areas.assert_called_once_with({})
+
+
+def test_rebuild_scanner_list_excluded_scanner_is_not_a_roster_change():
+    """An excluded scanner appearing in the backend must not trigger a rebuild."""
+    kept = MagicMock(source="AA:BB:CC:DD:EE:01")
+    excluded = MagicMock(source="AA:BB:CC:DD:EE:02")
+    coordinator = _scanner_coordinator({kept, excluded}, known={kept}, excluded={"aa:bb:cc:dd:ee:02"})
+
+    BermudaDataUpdateCoordinator._rebuild_scanner_list(coordinator)
+
+    assert not coordinator.devices  # quick exit, nothing was (re)initialised
+    coordinator._async_purge_removed_scanners.assert_not_called()
+
+
+def test_scanner_exclusion_choices_include_excluded_and_absent_scanners():
+    """The choices cover active scanners, excluded ones, and excluded ones the backend has lost."""
+    active = SimpleNamespace(source="AA:BB:CC:DD:EE:01", name="backend name 1")
+    excluded = SimpleNamespace(source="AA:BB:CC:DD:EE:02", name="Kitchen repeater")
+    coordinator = SimpleNamespace(
+        _manager=SimpleNamespace(async_current_scanners=lambda: [active, excluded]),
+        _excluded_scanners=frozenset({"aa:bb:cc:dd:ee:02", "aa:bb:cc:dd:ee:03"}),
+        devices={
+            "aa:bb:cc:dd:ee:01": SimpleNamespace(is_scanner=True, name="Office proxy"),
+            # A plain (non-scanner) device entry must not lend its name.
+            "aa:bb:cc:dd:ee:02": SimpleNamespace(is_scanner=False, name="aa:bb:cc:dd:ee:02"),
+        },
+    )
+
+    assert BermudaDataUpdateCoordinator.get_scanner_exclusion_choices(coordinator) == {
+        "aa:bb:cc:dd:ee:01": "Office proxy",
+        "aa:bb:cc:dd:ee:02": "Kitchen repeater",
+        "aa:bb:cc:dd:ee:03": "aa:bb:cc:dd:ee:03",
+    }
 
 
 def test_refresh_scanners_serves_a_pending_request_once():

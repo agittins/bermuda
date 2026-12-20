@@ -9,7 +9,7 @@
   ],
   "codeowners": ["@agittins"],
   "config_flow": true,
-  "dependencies": ["bluetooth_adapters", "device_tracker", "private_ble_device"],
+  "dependencies": ["bluetooth_adapters", "device_tracker", "private_ble_device", "repairs"],
   "documentation": "https://github.com/agittins/bermuda",
   "integration_type": "device",
   "iot_class": "calculated",

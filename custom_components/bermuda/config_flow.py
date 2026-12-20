@@ -27,6 +27,7 @@ from .const import (
     CONF_ATTENUATION,
     CONF_DEVICES,
     CONF_DEVTRACK_TIMEOUT,
+    CONF_EXCLUDED_SCANNERS,
     CONF_MAX_RADIUS,
     CONF_MAX_VELOCITY,
     CONF_REF_POWER,
@@ -49,7 +50,7 @@ from .const import (
     NAME,
     PROJECT_URL,
 )
-from .util import mac_redact, rssi_to_metres
+from .util import mac_norm, mac_redact, rssi_to_metres
 
 if TYPE_CHECKING:
     from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
@@ -135,6 +136,7 @@ class BermudaOptionsFlowHandler(OptionsFlowWithConfigEntry):
         self._last_scanner = None
         self._last_attenuation = None
         self._last_scanner_info = None
+        self._excluded_scanners_shown: set[str] = set()
 
     async def async_step_init(self, user_input=None):  # pylint: disable=unused-argument
         """Manage the options."""
@@ -189,6 +191,7 @@ class BermudaOptionsFlowHandler(OptionsFlowWithConfigEntry):
             menu_options={
                 "globalopts": "Global Options",
                 "selectdevices": "Select Devices",
+                "excludescanners": "Exclude Scanners",
                 "calibration1_global": "Calibration 1: Global",
                 "calibration2_scanners": "Calibration 2: Scanner RSSI Offsets",
             },
@@ -323,6 +326,46 @@ class BermudaOptionsFlowHandler(OptionsFlowWithConfigEntry):
         }
 
         return self.async_show_form(step_id="selectdevices", data_schema=vol.Schema(data_schema))
+
+    async def async_step_excludescanners(self, user_input=None):
+        """
+        Choose scanners (proxies) that Bermuda should ignore entirely.
+
+        Useful for a proxy that only exists to relay connections for another
+        integration, or one that is placed where it's of no use for locating
+        things. An excluded scanner contributes nothing to Bermuda, and is not
+        nagged about for lacking an area.
+        """
+        if user_input is not None:
+            # An emptied selection may arrive as a missing key rather than an
+            # empty list, so don't rely on it being present.
+            selected = {mac_norm(address) for address in user_input.get(CONF_EXCLUDED_SCANNERS, [])}
+            # A scanner's repair can exclude it while this form is open. The
+            # user was never shown those, so didn't deselect them: keep them.
+            added_meanwhile = self._current_excluded_scanners() - self._excluded_scanners_shown
+            self.options[CONF_EXCLUDED_SCANNERS] = sorted(selected | added_meanwhile)
+            return await self._update_options(excluded_scanners_edited=True)
+
+        self._excluded_scanners_shown = self._current_excluded_scanners()
+        choices = self.coordinator.get_scanner_exclusion_choices()
+        for address in self._excluded_scanners_shown:
+            choices.setdefault(address, address)
+        options_list = [
+            SelectOptionDict(value=address, label=f"{name} [{address.upper()}]")
+            for address, name in sorted(choices.items(), key=lambda item: (item[1].casefold(), item[0]))
+        ]
+
+        data_schema = {
+            vol.Optional(
+                CONF_EXCLUDED_SCANNERS,
+                # A suggested value rather than a default: a default would be
+                # put back if the user cleared the selection. Normalised like
+                # the choices are, so that every saved address is one of them.
+                description={"suggested_value": sorted(self._excluded_scanners_shown)},
+            ): SelectSelector(SelectSelectorConfig(options=options_list, multiple=True)),
+        }
+
+        return self.async_show_form(step_id="excludescanners", data_schema=vol.Schema(data_schema))
 
     async def async_step_calibration1_global(self, user_input=None):
         # FIXME: This is ridiculous. But I can't yet find a better way.
@@ -602,6 +645,20 @@ class BermudaOptionsFlowHandler(OptionsFlowWithConfigEntry):
         # We couldn't match the HA device id to a bermuda device mac.
         return None
 
-    async def _update_options(self):
+    def _current_excluded_scanners(self) -> set[str]:
+        """The excluded scanners as the config entry has them right now, normalised."""
+        return {mac_norm(address) for address in self.config_entry.options.get(CONF_EXCLUDED_SCANNERS, [])}
+
+    async def _update_options(self, *, excluded_scanners_edited: bool = False):
         """Update config entry options."""
+        if not excluded_scanners_edited:
+            # self.options is a copy taken when this flow was opened, and saving
+            # replaces the entry's options with it. The excluded scanners can
+            # change in the meantime (a scanner's repair can exclude it), so
+            # unless that is what this flow edited, carry over the current list
+            # rather than writing our old one back.
+            if CONF_EXCLUDED_SCANNERS in self.config_entry.options:
+                self.options[CONF_EXCLUDED_SCANNERS] = list(self.config_entry.options[CONF_EXCLUDED_SCANNERS])
+            else:
+                self.options.pop(CONF_EXCLUDED_SCANNERS, None)
         return self.async_create_entry(title=NAME, data=self.options)

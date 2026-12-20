@@ -65,6 +65,7 @@ from .const import (
     CONF_ATTENUATION,
     CONF_DEVICES,
     CONF_DEVTRACK_TIMEOUT,
+    CONF_EXCLUDED_SCANNERS,
     CONF_MAX_RADIUS,
     CONF_MAX_VELOCITY,
     CONF_REF_POWER,
@@ -206,7 +207,8 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         self.fr = fr.async_get(self.hass)
         self.have_floors: bool = self.init_floors()
 
-        self._scanners_without_areas: list[str] | None = None  # Tracks any proxies that don't have an area assigned.
+        # Tracks any proxies that don't have an area assigned, as {address: name}.
+        self._scanners_without_areas: dict[str, str] | None = None
 
         # Track the list of Private BLE devices, noting their entity id
         # and current "last address".
@@ -257,6 +259,7 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         self.options[CONF_SMOOTHING_SAMPLES] = DEFAULT_SMOOTHING_SAMPLES
         self.options[CONF_UPDATE_INTERVAL] = DEFAULT_UPDATE_INTERVAL
         self.options[CONF_RSSI_OFFSETS] = {}
+        self.options[CONF_EXCLUDED_SCANNERS] = []
 
         if hasattr(entry, "options"):
             # Firstly, on some calls (specifically during reload after settings changes)
@@ -268,6 +271,7 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
                     CONF_ATTENUATION,
                     CONF_DEVICES,
                     CONF_DEVTRACK_TIMEOUT,
+                    CONF_EXCLUDED_SCANNERS,
                     CONF_MAX_RADIUS,
                     CONF_MAX_VELOCITY,
                     CONF_REF_POWER,
@@ -275,6 +279,13 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
                     CONF_RSSI_OFFSETS,
                 ):
                     self.options[key] = val
+
+        # Scanners the user has asked us to ignore. They are dropped from the
+        # backend's scanner roster in _rebuild_scanner_list, so nothing downstream
+        # ever sees them (no adverts, no entities, no "missing area" repair).
+        self._excluded_scanners: frozenset[str] = frozenset(
+            mac_norm(address) for address in self.options[CONF_EXCLUDED_SCANNERS]
+        )
 
         self.devices: dict[str, BermudaDevice] = {}
         # self.updaters: dict[str, BermudaPBDUCoordinator] = {}
@@ -619,6 +630,28 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             }
             for scannerdev in sorted(self.get_scanners, key=lambda scanner: str(scanner.name).casefold())
         ]
+
+    def get_scanner_exclusion_choices(self) -> dict[str, str]:
+        """
+        Returns {address: name} of every scanner that can be (or is) excluded.
+
+        Unlike scanner_list this includes the excluded scanners themselves,
+        since those never make it into Bermuda's own roster. Excluded scanners
+        that the bluetooth backend doesn't currently know (offline, say) are
+        still listed so that they remain visible and can be un-excluded.
+        """
+        choices: dict[str, str] = {}
+        for hascanner in self._manager.async_current_scanners():
+            address = mac_norm(hascanner.source)
+            device = self.devices.get(address)
+            if device is not None and device.is_scanner:
+                # One of our active scanners, so we know its friendly name.
+                choices[address] = str(device.name)
+            else:
+                choices[address] = str(hascanner.name)
+        for address in self._excluded_scanners:
+            choices.setdefault(address, address)
+        return choices
 
     def _get_device(self, address: str) -> BermudaDevice | None:
         """Search for a device entry based on mac address."""
@@ -1563,7 +1596,15 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         """
         _new_ha_scanners = set[BaseHaScanner]
         # Using new API in 2025.2
-        _new_ha_scanners = set(self._manager.async_current_scanners())
+        #
+        # Scanners the user has excluded are dropped here, at the single point
+        # where the backend's roster enters Bermuda, so that they are not
+        # treated as scanners anywhere else.
+        _new_ha_scanners = {
+            hascanner
+            for hascanner in self._manager.async_current_scanners()
+            if mac_norm(hascanner.source) not in self._excluded_scanners
+        }
 
         if not force and (_new_ha_scanners is self._hascanners or _new_ha_scanners == self._hascanners):
             # No changes.
@@ -1574,8 +1615,8 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
 
         self._async_purge_removed_scanners()
 
-        # So we can raise a single repair listing all area-less scanners:
-        _scanners_without_areas: list[str] = []
+        # So we can raise a repair for each area-less scanner, as {address: name}:
+        _scanners_without_areas: dict[str, str] = {}
 
         # Find active HaBaseScanners in the backend and treat that as our
         # authoritative source of truth.
@@ -1586,7 +1627,7 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             bermuda_scanner.async_as_scanner_init(hascanner, force=force)
 
             if bermuda_scanner.area_id is None:
-                _scanners_without_areas.append(f"{bermuda_scanner.name} [{bermuda_scanner.address}]")
+                _scanners_without_areas[scanner_address] = f"{bermuda_scanner.name} [{scanner_address}]"
         self._async_manage_repair_scanners_without_areas(_scanners_without_areas)
 
     def _async_purge_removed_scanners(self):
@@ -1602,33 +1643,58 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             _LOGGER.info("Demoting ex-scanner %s", self.devices[address].name)
             self.devices[address].async_as_scanner_nolonger()
 
-    def _async_manage_repair_scanners_without_areas(self, scannerlist: list[str]):
+    def _async_manage_repair_scanners_without_areas(self, scanners: dict[str, str]):
         """
-        Raise a repair for any scanners that lack an area assignment.
+        Raise a repair for each scanner that lacks an area assignment.
 
-        This function will take care of ensuring a repair is (re)raised
-        or cleared (if the list is empty) when given a list of area-less scanner names.
+        Given {address: friendly name} of the scanners currently missing an
+        area, this ensures each has its own repair, and clears the repairs of
+        scanners that are no longer in that state (given an area, excluded, or
+        gone). Each repair is fixable: its fix flow (see repairs.py) offers to
+        assign an area, to exclude the scanner, or to ignore the repair.
 
-        scannerlist should contain a friendly string to name each scanner missing an area.
+        Repairs that are still valid are left alone rather than re-created, so
+        that one the user has chosen to ignore stays ignored.
         """
-        if self._scanners_without_areas != scannerlist:
-            self._scanners_without_areas = scannerlist
-            # Clear any existing repair, because it's either resolved now (empty list) or we need to re-issue
-            # the repair in order to update the scanner list (re-calling doesn't update it).
-            ir.async_delete_issue(self.hass, DOMAIN, REPAIR_SCANNER_WITHOUT_AREA)
+        issue_registry = ir.async_get(self.hass)
 
-            if self._scanners_without_areas and len(self._scanners_without_areas) != 0:
-                ir.async_create_issue(
-                    self.hass,
-                    DOMAIN,
-                    REPAIR_SCANNER_WITHOUT_AREA,
-                    translation_key=REPAIR_SCANNER_WITHOUT_AREA,
-                    translation_placeholders={
-                        "scannerlist": "".join(f"- {name}\n" for name in self._scanners_without_areas),
-                    },
-                    severity=ir.IssueSeverity.ERROR,
-                    is_fixable=False,
-                )
+        if self._scanners_without_areas is None:
+            # Our first pass. The entry may have just been reloaded (which is how
+            # an exclusion takes effect), so pick up whatever the previous
+            # coordinator raised. This also sweeps away the single combined
+            # repair that earlier versions used.
+            previous_ids = {
+                issue_id
+                for domain, issue_id in issue_registry.issues
+                if domain == DOMAIN and issue_id.startswith(REPAIR_SCANNER_WITHOUT_AREA)
+            }
+            previous: dict[str, str] = {}
+        else:
+            previous = self._scanners_without_areas
+            previous_ids = {f"{REPAIR_SCANNER_WITHOUT_AREA}_{address}" for address in previous}
+
+        current_ids = {f"{REPAIR_SCANNER_WITHOUT_AREA}_{address}" for address in scanners}
+        for issue_id in previous_ids - current_ids:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+
+        for address, name in scanners.items():
+            issue_id = f"{REPAIR_SCANNER_WITHOUT_AREA}_{address}"
+            # A finished fix flow deletes its repair, so also check that ours is
+            # still there: if the scanner still has no area after all, say so again.
+            if previous.get(address) == name and issue_registry.async_get_issue(DOMAIN, issue_id) is not None:
+                continue
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                translation_key=REPAIR_SCANNER_WITHOUT_AREA,
+                translation_placeholders={"scanner": name},
+                data={"address": address},
+                severity=ir.IssueSeverity.ERROR,
+                is_fixable=True,
+            )
+
+        self._scanners_without_areas = dict(scanners)
 
     # *** Not required now that we don't reload for scanners.
     # @callback
