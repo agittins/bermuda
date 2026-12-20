@@ -24,6 +24,7 @@ from custom_components.bermuda.repairs import async_create_fix_flow
 KITCHEN = "aa:bb:cc:dd:ee:05"
 ATTIC = "aa:bb:cc:dd:ee:06"
 WIFI_OF_KITCHEN = "aa:bb:cc:dd:ee:03"  # an ESP's wifi MAC is its bluetooth MAC - 2
+WIFI_OF_ATTIC = "aa:bb:cc:dd:ee:04"
 FAR_AWAY = "aa:bb:cc:dd:ee:40"  # outside the range of addresses a scanner is matched on
 
 
@@ -171,30 +172,32 @@ async def test_fix_flow_excludes_the_scanner(hass: HomeAssistant, setup_bermuda_
 async def test_fix_flow_assigns_an_area(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
     """The area action fills in the area on the scanner's devices that lack one."""
     devreg = dr.async_get(hass)
-    # Home Assistant refuses to put a device in an area that doesn't exist.
+    # Newer versions of Home Assistant refuse to put a device in an area that doesn't exist.
     area_reg = ar.async_get(hass)
     kitchen = area_reg.async_create("Kitchen").id
     garage = area_reg.async_create("Garage").id
     other_entry = MockConfigEntry(domain="other")
     other_entry.add_to_hass(hass)
+    # Bermuda has resolved the proxy's wifi mac (as it does from the ESPHome / Shelly device).
+    coordinator = setup_bermuda_entry.runtime_data.coordinator
+    scanner = coordinator._get_or_create_device(KITCHEN)
+    scanner.address_ble_mac = KITCHEN
+    scanner.address_wifi_mac = WIFI_OF_KITCHEN
     # The bluetooth integration's device for the proxy, which has no area...
     bt_device = devreg.async_get_or_create(
         config_entry_id=other_entry.entry_id, connections={(dr.CONNECTION_BLUETOOTH, KITCHEN.upper())}
     )
-    # ...our own device for it, which the user has already placed elsewhere...
-    own_device = devreg.async_get_or_create(
-        config_entry_id=setup_bermuda_entry.entry_id,
-        connections={(dr.CONNECTION_BLUETOOTH, KITCHEN.upper())},
-    )
-    devreg.async_update_device(own_device.id, area_id=garage)
-    # ...its ESPHome / Shelly device, known by the wifi MAC two below the bluetooth one...
+    # ...its ESPHome / Shelly device, known by that wifi mac, which has none either...
     wifi_device = devreg.async_get_or_create(
         config_entry_id=other_entry.entry_id, connections={(dr.CONNECTION_NETWORK_MAC, WIFI_OF_KITCHEN)}
     )
-    # ...and an unrelated device, which must be left alone.
-    unrelated = devreg.async_get_or_create(
-        config_entry_id=other_entry.entry_id, connections={(dr.CONNECTION_BLUETOOTH, FAR_AWAY.upper())}
+    # ...and one more device for the same proxy, which the user has already placed elsewhere.
+    # (Under its own connection, so that it is a separate device on any version of Home Assistant.)
+    placed_device = devreg.async_get_or_create(
+        config_entry_id=setup_bermuda_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, KITCHEN)},
     )
+    devreg.async_update_device(placed_device.id, area_id=garage)
     flow = await _start_flow(hass)
 
     result = await flow.async_step_assign_area()
@@ -207,15 +210,68 @@ async def test_fix_flow_assigns_an_area(hass: HomeAssistant, setup_bermuda_entry
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert devreg.async_get(bt_device.id).area_id == kitchen
     assert devreg.async_get(wifi_device.id).area_id == kitchen
-    assert devreg.async_get(own_device.id).area_id == garage
-    assert devreg.async_get(unrelated.id).area_id is None
+    assert devreg.async_get(placed_device.id).area_id == garage
+
+
+async def test_fix_flow_assign_area_leaves_neighbouring_addresses_alone(
+    hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry
+):
+    """Devices on addresses next to the scanner's must not be given the area.
+
+    A proxy's own MACs sit a few addresses apart, and so do those of the next
+    board from the same batch. Bermuda searches that whole range to work out
+    which devices a scanner is, but an area is only written to the devices
+    on the addresses it settled on.
+    """
+    devreg = dr.async_get(hass)
+    kitchen = ar.async_get(hass).async_create("Kitchen").id
+    other_entry = MockConfigEntry(domain="other")
+    other_entry.add_to_hass(hass)
+    ours = devreg.async_get_or_create(
+        config_entry_id=other_entry.entry_id, connections={(dr.CONNECTION_BLUETOOTH, KITCHEN.upper())}
+    )
+    neighbours = [
+        devreg.async_get_or_create(config_entry_id=other_entry.entry_id, connections={connection})
+        for connection in (
+            (dr.CONNECTION_BLUETOOTH, ATTIC.upper()),  # another proxy, one address up
+            (dr.CONNECTION_NETWORK_MAC, WIFI_OF_ATTIC),  # ...and its wifi mac, one address down
+            (dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:dd:ee:07"),  # some other board, two addresses up
+            (dr.CONNECTION_NETWORK_MAC, WIFI_OF_KITCHEN),  # two down, but Bermuda hasn't resolved it as ours
+        )
+    ]
+    flow = await _start_flow(hass)
+
+    result = await flow.async_step_assign_area({"area": kitchen})
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert devreg.async_get(ours.id).area_id == kitchen
+    assert [devreg.async_get(device.id).area_id for device in neighbours] == [None, None, None, None]
+
+
+async def test_fix_flow_assign_area_rejects_an_area_that_is_gone(hass: HomeAssistant):
+    """An area that doesn't exist (any more) is asked for again, not passed to the registry."""
+    devreg = dr.async_get(hass)
+    other_entry = MockConfigEntry(domain="other")
+    other_entry.add_to_hass(hass)
+    device = devreg.async_get_or_create(
+        config_entry_id=other_entry.entry_id, connections={(dr.CONNECTION_BLUETOOTH, KITCHEN.upper())}
+    )
+    flow = await _start_flow(hass)
+
+    result = await flow.async_step_assign_area({"area": "no_such_area"})
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "assign_area"
+    assert result["errors"] == {"base": "area_not_found"}
+    assert devreg.async_get(device.id).area_id is None
 
 
 async def test_fix_flow_assign_area_without_a_device_aborts(hass: HomeAssistant):
     """With no registry device to place, say so rather than claiming the repair is fixed."""
     flow = await _start_flow(hass)
+    kitchen = ar.async_get(hass).async_create("Kitchen").id
 
-    result = await flow.async_step_assign_area({"area": "kitchen"})
+    result = await flow.async_step_assign_area({"area": kitchen})
 
     assert result["type"] == FlowResultType.ABORT
     assert result["reason"] == "device_not_found"
@@ -228,9 +284,20 @@ async def test_fix_flow_ignore_after_the_repair_was_cleared(hass: HomeAssistant)
 
     result = await flow.async_step_ignore()
 
+    # Not "ignored": nothing was, and the text for that sends the user looking for it.
     assert result["type"] == FlowResultType.ABORT
-    assert result["reason"] == "ignored"
+    assert result["reason"] == "already_resolved"
     assert _bermuda_issue_ids(hass) == set()
+
+
+async def test_fix_flow_texts_still_name_the_scanner_after_the_repair_was_cleared(hass: HomeAssistant):
+    """Our texts use a {scanner} placeholder, which must be filled even once the issue is gone."""
+    flow = await _start_flow(hass)
+    ir.async_delete_issue(hass, DOMAIN, _issue_id(KITCHEN))
+
+    result = await flow.async_step_assign_area()
+
+    assert result["description_placeholders"] == {"scanner": KITCHEN}
 
 
 async def test_fix_flow_ignore_keeps_the_repair_but_ignored(hass: HomeAssistant):

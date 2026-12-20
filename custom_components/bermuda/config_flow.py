@@ -50,7 +50,7 @@ from .const import (
     NAME,
     PROJECT_URL,
 )
-from .util import mac_redact, rssi_to_metres
+from .util import mac_norm, mac_redact, rssi_to_metres
 
 if TYPE_CHECKING:
     from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
@@ -336,7 +336,9 @@ class BermudaOptionsFlowHandler(OptionsFlowWithConfigEntry):
         nagged about for lacking an area.
         """
         if user_input is not None:
-            self.options.update(user_input)
+            # An emptied selection may arrive as a missing key rather than an
+            # empty list, so don't rely on it being present.
+            self.options[CONF_EXCLUDED_SCANNERS] = user_input.get(CONF_EXCLUDED_SCANNERS, [])
             return await self._update_options()
 
         choices = self.coordinator.get_scanner_exclusion_choices()
@@ -348,7 +350,12 @@ class BermudaOptionsFlowHandler(OptionsFlowWithConfigEntry):
         data_schema = {
             vol.Optional(
                 CONF_EXCLUDED_SCANNERS,
-                default=self.options.get(CONF_EXCLUDED_SCANNERS, []),
+                # A suggested value rather than a default: a default would be
+                # put back if the user cleared the selection. Normalised like
+                # the choices are, so that every saved address is one of them.
+                description={
+                    "suggested_value": [mac_norm(address) for address in self.options.get(CONF_EXCLUDED_SCANNERS, [])]
+                },
             ): SelectSelector(SelectSelectorConfig(options=options_list, multiple=True)),
         }
 

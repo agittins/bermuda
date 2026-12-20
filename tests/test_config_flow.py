@@ -147,6 +147,31 @@ async def test_options_flow_excludescanners(hass: HomeAssistant, setup_bermuda_e
     assert setup_bermuda_entry.runtime_data.coordinator._excluded_scanners == frozenset(excluded)
 
 
+async def test_options_flow_excludescanners_can_be_emptied(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
+    """Deselecting every scanner un-excludes them all, even if the key is then missing altogether."""
+    saved = ["AA:BB:CC:DD:EE:02"]  # not in the normalised form, as a hand-edited entry might be
+    hass.config_entries.async_update_entry(setup_bermuda_entry, options={CONF_EXCLUDED_SCANNERS: saved})
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(setup_bermuda_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"next_step_id": "excludescanners"}
+    )
+
+    # The saved scanner is offered and pre-selected, though the backend doesn't know it right now.
+    (key,) = result["data_schema"].schema
+    (selector,) = result["data_schema"].schema.values()
+    assert "aa:bb:cc:dd:ee:02" in [option["value"] for option in selector.config["options"]]
+    assert key.description == {"suggested_value": ["aa:bb:cc:dd:ee:02"]}
+
+    result = await hass.config_entries.options.async_configure(result["flow_id"], user_input={})
+
+    assert result.get("type") == FlowResultType.CREATE_ENTRY
+    assert setup_bermuda_entry.options == {CONF_EXCLUDED_SCANNERS: []}
+    await hass.async_block_till_done()
+    assert setup_bermuda_entry.runtime_data.coordinator._excluded_scanners == frozenset()
+
+
 def _fake_scanners() -> list[SimpleNamespace]:
     """
     Scanners deliberately listed in neither name nor distance order.

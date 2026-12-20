@@ -153,8 +153,12 @@
             "submit": "Assign area"
           }
         },
+        "error": {
+          "area_not_found": "That area no longer exists. Choose another one."
+        },
         "abort": {
           "ignored": "This repair is now ignored. You can find it again under `Show ignored repairs`.",
+          "already_resolved": "This repair was already cleared, so there is nothing left to ignore.",
           "device_not_found": "Could not find a device for {scanner} to assign the area to. Assign an area on the proxy's device page (via `Devices and Services`) instead."
         }
       }

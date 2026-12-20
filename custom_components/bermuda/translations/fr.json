@@ -54,6 +54,13 @@
         "title": "Sélectionner les appareils",
         "description": "Choisissez les appareils que vous souhaitez suivre. Si aucun appareil n'apparaît ci-dessous, c'est que Bermuda ne reçoit aucune donnée des scanners Bluetooth. Vérifiez que vous disposez d'un appareil esphome ble_proxy, d'appareils Shelly avec proxy Bluetooth configuré ou d'un adaptateur Bluetooth local."
       },
+      "excludescanners": {
+        "title": "Exclure des scanners",
+        "description": "Choisissez les scanners Bluetooth (proxys) que Bermuda doit ignorer entièrement. Un scanner exclu n'est pas utilisé pour les distances, les zones ou la présence, ne reçoit aucune entité Bermuda et n'est pas signalé pour absence de zone. Les autres intégrations peuvent continuer à l'utiliser normalement.\n\nCela convient à un proxy qui ne sert qu'à relayer des connexions, ou qui se trouve à un endroit inutile pour la localisation.",
+        "data": {
+          "excluded_scanners": "Scanners exclus - Sélectionnez les scanners Bluetooth que Bermuda doit ignorer."
+        }
+      },
       "calibration1_global": {
         "title": "Calibrage 1 : global",
         "description": "Cette étape sert à établir des valeurs globales par défaut pour le calcul des distances.\n\n{details}\n{summary}\nDépliez pour voir les instructions !{summary_end}\n\nLes étapes suivantes permettent de définir des réglages par appareil ; il est donc judicieux de choisir ici votre matériel le plus courant comme « paire de référence ». Par exemple, si la plupart de vos scanners sont des ESPHome sur une carte donnée, choisissez l'un d'eux comme scanner de référence. De même, si vous possédez plusieurs balises d'un même modèle, utilisez l'une d'elles comme appareil de référence.\n\n- Choisissez ci-dessous un appareil et un scanner à utiliser comme « paire de référence »\n- Placez physiquement l'appareil choisi à 1 m (un mètre) du scanner choisi. Assurez-vous qu'ils sont bien en vue directe l'un de l'autre et évitez de les placer près d'êtres vivants, qui pourraient perturber le signal.\n- Cliquez sur « Envoyer » et notez les valeurs RSSI dans le tableau qui apparaît ci-dessous. Vous pouvez cliquer à nouveau sur « Envoyer » à tout moment pour actualiser les valeurs.\n- Une fois la puissance du signal stable, reportez cette valeur dans le champ `reference_power` et cliquez sur « Envoyer ».\n- Vous devriez alors voir les valeurs mises à jour, et les distances estimées devraient être proches de 1 mètre. Répétez l'opération autant que nécessaire jusqu'à être satisfait du résultat.\n- Éloignez maintenant l'appareil du scanner et mesurez cette distance avec un mètre ruban. Environ 5 mètres est une bonne distance : la distance exacte n'a pas d'importance, mais il est important de conserver une ligne de vue dégagée ; vous constaterez en général que de plus grandes distances donnent une meilleure précision.\n- L'appareil étant à la nouvelle distance, cliquez à nouveau sur « Envoyer » : les mesures les plus récentes refléteront la nouvelle distance, mais seront probablement imprécises.\n- Testez différentes valeurs d'`attenuation` et cliquez sur « Envoyer », jusqu'à ce que les mesures estimées correspondent à votre mesure physique.\n- Une fois le calibrage satisfaisant, cochez « Enregistrer et fermer » et cliquez sur « Envoyer ».\n{details_end}\n{suffix}",
@@ -142,8 +149,12 @@
             "submit": "Attribuer la zone"
           }
         },
+        "error": {
+          "area_not_found": "Cette zone n'existe plus. Choisissez-en une autre."
+        },
         "abort": {
           "ignored": "Cette réparation est maintenant ignorée. Vous pouvez la retrouver via `Afficher les réparations ignorées`.",
+          "already_resolved": "Cette réparation a déjà été résolue, il n'y a donc plus rien à ignorer.",
           "device_not_found": "Impossible de trouver un appareil pour {scanner} auquel attribuer la zone. Attribuez plutôt une zone depuis la page de l'appareil du proxy (via `Paramètres > Appareils et services`)."
         }
       }

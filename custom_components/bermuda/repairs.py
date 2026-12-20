@@ -6,12 +6,13 @@ from typing import TYPE_CHECKING
 
 import voluptuous as vol
 from homeassistant.components.repairs import ConfirmRepairFlow, RepairsFlow
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.selector import AreaSelector
 
 from .const import CONF_EXCLUDED_SCANNERS, DOMAIN, REPAIR_SCANNER_WITHOUT_AREA
-from .util import mac_math_offset, mac_norm
+from .util import mac_norm
 
 if TYPE_CHECKING:
     from homeassistant import data_entry_flow
@@ -33,11 +34,14 @@ class ScannerWithoutAreaRepairFlow(RepairsFlow):
         """Initialise with the address of the scanner this repair is about."""
         self._address = mac_norm(address)
 
-    def _placeholders(self) -> dict[str, str] | None:
+    def _placeholders(self) -> dict[str, str]:
         """The issue's own placeholders (naming the scanner), for our step texts."""
-        if issue := ir.async_get(self.hass).async_get_issue(self.handler, self.issue_id):
+        issue = ir.async_get(self.hass).async_get_issue(self.handler, self.issue_id)
+        if issue is not None and issue.translation_placeholders:
             return issue.translation_placeholders
-        return None
+        # The repair can be cleared while its dialog is open. Our texts still
+        # need the placeholder, so name the scanner by its address.
+        return {"scanner": self._address}
 
     async def async_step_init(self, user_input: dict[str, str] | None = None) -> data_entry_flow.FlowResult:
         """Show the available actions."""
@@ -49,7 +53,13 @@ class ScannerWithoutAreaRepairFlow(RepairsFlow):
 
     async def async_step_assign_area(self, user_input: dict[str, str] | None = None) -> data_entry_flow.FlowResult:
         """Ask for an area, and assign it to the scanner's device(s)."""
-        if user_input is not None:
+        errors: dict[str, str] = {}
+        if user_input is not None and ar.async_get(self.hass).async_get_area(user_input[CONF_AREA]) is None:
+            # Deleted since the form was shown, say. Newer versions of Home
+            # Assistant refuse to put a device in an area that doesn't exist, and
+            # older ones would store the dangling id, so ask again instead.
+            errors["base"] = "area_not_found"
+        elif user_input is not None:
             devreg = dr.async_get(self.hass)
             devices = self._scanner_registry_devices(devreg)
             if not devices:
@@ -68,6 +78,7 @@ class ScannerWithoutAreaRepairFlow(RepairsFlow):
             step_id="assign_area",
             data_schema=vol.Schema({vol.Required(CONF_AREA): AreaSelector()}),
             description_placeholders=self._placeholders(),
+            errors=errors,
         )
 
     async def async_step_exclude(self, user_input: dict[str, str] | None = None) -> data_entry_flow.FlowResult:
@@ -91,27 +102,39 @@ class ScannerWithoutAreaRepairFlow(RepairsFlow):
         so we provide the same thing here. Ending on an abort keeps the (now
         ignored) repair, where finishing the flow would delete it.
         """
-        # The repair may have been cleared while the menu was open (the scanner
-        # was given an area, say), and ignoring a missing issue raises.
-        if ir.async_get(self.hass).async_get_issue(self.handler, self.issue_id) is not None:
-            ir.async_ignore_issue(self.hass, self.handler, self.issue_id, True)
+        if ir.async_get(self.hass).async_get_issue(self.handler, self.issue_id) is None:
+            # The repair was cleared while the menu was open (the scanner was
+            # given an area, say). There is nothing left to ignore, and trying
+            # to ignore a missing issue raises.
+            return self.async_abort(reason="already_resolved", description_placeholders=self._placeholders())
+        ir.async_ignore_issue(self.hass, self.handler, self.issue_id, True)
         return self.async_abort(reason="ignored", description_placeholders=self._placeholders())
 
     def _scanner_registry_devices(self, devreg: dr.DeviceRegistry) -> list[dr.DeviceEntry]:
         """
         Return the device registry entries that are this scanner.
 
-        A proxy's wifi, ethernet and bluetooth MACs sit within a few addresses
-        of each other, and we can't tell which one the scanner reports. This
-        searches the same range of addresses, in the same way, as
-        BermudaDevice.async_as_scanner_resolve_device_entries, so that we
-        find every device it may take the scanner's area from.
+        These are the devices registered under the scanner's own address, or
+        under the bluetooth and wifi addresses that Bermuda has resolved for it.
+
+        This is deliberately narrower than the search that found those
+        addresses (BermudaDevice.async_as_scanner_resolve_device_entries looks
+        over a range of neighbouring addresses, as a proxy's wifi, ethernet and
+        bluetooth MACs sit close together). That range can also take in an
+        unrelated device - the next board from the same batch, say - which is
+        tolerable when reading, but we are about to write an area to these.
         """
+        address_ble = address_wifi = None
+        for entry in self.hass.config_entries.async_entries(DOMAIN):
+            coordinator = getattr(getattr(entry, "runtime_data", None), "coordinator", None)
+            if coordinator is not None and (scanner := coordinator.devices.get(self._address)) is not None:
+                address_ble = scanner.address_ble_mac
+                address_wifi = scanner.address_wifi_mac
         connections = set()
-        for offset in range(-3, 3):
-            if (altmac := mac_math_offset(self._address, offset)) is not None:
-                connections.add((dr.CONNECTION_BLUETOOTH, altmac.upper()))
-                connections.add((dr.CONNECTION_NETWORK_MAC, altmac))
+        for address in (self._address, address_ble, address_wifi):
+            if address:
+                connections.add((dr.CONNECTION_BLUETOOTH, str(address).upper()))
+                connections.add((dr.CONNECTION_NETWORK_MAC, str(address).lower()))
         # See async_as_scanner_resolve_device_entries for why both calls.
         if hasattr(devreg, "async_get_devices"):
             return list(devreg.async_get_devices(connections=connections))
