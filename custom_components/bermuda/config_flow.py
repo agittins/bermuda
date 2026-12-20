@@ -27,6 +27,7 @@ from .const import (
     CONF_ATTENUATION,
     CONF_DEVICES,
     CONF_DEVTRACK_TIMEOUT,
+    CONF_EXCLUDED_SCANNERS,
     CONF_MAX_RADIUS,
     CONF_MAX_VELOCITY,
     CONF_REF_POWER,
@@ -189,6 +190,7 @@ class BermudaOptionsFlowHandler(OptionsFlowWithConfigEntry):
             menu_options={
                 "globalopts": "Global Options",
                 "selectdevices": "Select Devices",
+                "excludescanners": "Exclude Scanners",
                 "calibration1_global": "Calibration 1: Global",
                 "calibration2_scanners": "Calibration 2: Scanner RSSI Offsets",
             },
@@ -323,6 +325,34 @@ class BermudaOptionsFlowHandler(OptionsFlowWithConfigEntry):
         }
 
         return self.async_show_form(step_id="selectdevices", data_schema=vol.Schema(data_schema))
+
+    async def async_step_excludescanners(self, user_input=None):
+        """
+        Choose scanners (proxies) that Bermuda should ignore entirely.
+
+        Useful for a proxy that only exists to relay connections for another
+        integration, or one that is placed where it's of no use for locating
+        things. An excluded scanner contributes nothing to Bermuda, and is not
+        nagged about for lacking an area.
+        """
+        if user_input is not None:
+            self.options.update(user_input)
+            return await self._update_options()
+
+        choices = self.coordinator.get_scanner_exclusion_choices()
+        options_list = [
+            SelectOptionDict(value=address, label=f"{name} [{address.upper()}]")
+            for address, name in sorted(choices.items(), key=lambda item: (item[1].casefold(), item[0]))
+        ]
+
+        data_schema = {
+            vol.Optional(
+                CONF_EXCLUDED_SCANNERS,
+                default=self.options.get(CONF_EXCLUDED_SCANNERS, []),
+            ): SelectSelector(SelectSelectorConfig(options=options_list, multiple=True)),
+        }
+
+        return self.async_show_form(step_id="excludescanners", data_schema=vol.Schema(data_schema))
 
     async def async_step_calibration1_global(self, user_input=None):
         # FIXME: This is ridiculous. But I can't yet find a better way.

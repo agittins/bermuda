@@ -65,6 +65,7 @@ from .const import (
     CONF_ATTENUATION,
     CONF_DEVICES,
     CONF_DEVTRACK_TIMEOUT,
+    CONF_EXCLUDED_SCANNERS,
     CONF_MAX_RADIUS,
     CONF_MAX_VELOCITY,
     CONF_REF_POWER,
@@ -257,6 +258,7 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         self.options[CONF_SMOOTHING_SAMPLES] = DEFAULT_SMOOTHING_SAMPLES
         self.options[CONF_UPDATE_INTERVAL] = DEFAULT_UPDATE_INTERVAL
         self.options[CONF_RSSI_OFFSETS] = {}
+        self.options[CONF_EXCLUDED_SCANNERS] = []
 
         if hasattr(entry, "options"):
             # Firstly, on some calls (specifically during reload after settings changes)
@@ -268,6 +270,7 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
                     CONF_ATTENUATION,
                     CONF_DEVICES,
                     CONF_DEVTRACK_TIMEOUT,
+                    CONF_EXCLUDED_SCANNERS,
                     CONF_MAX_RADIUS,
                     CONF_MAX_VELOCITY,
                     CONF_REF_POWER,
@@ -275,6 +278,13 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
                     CONF_RSSI_OFFSETS,
                 ):
                     self.options[key] = val
+
+        # Scanners the user has asked us to ignore. They are dropped from the
+        # backend's scanner roster in _rebuild_scanner_list, so nothing downstream
+        # ever sees them (no adverts, no entities, no "missing area" repair).
+        self._excluded_scanners: frozenset[str] = frozenset(
+            mac_norm(address) for address in self.options[CONF_EXCLUDED_SCANNERS]
+        )
 
         self.devices: dict[str, BermudaDevice] = {}
         # self.updaters: dict[str, BermudaPBDUCoordinator] = {}
@@ -619,6 +629,28 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             }
             for scannerdev in sorted(self.get_scanners, key=lambda scanner: str(scanner.name).casefold())
         ]
+
+    def get_scanner_exclusion_choices(self) -> dict[str, str]:
+        """
+        Returns {address: name} of every scanner that can be (or is) excluded.
+
+        Unlike scanner_list this includes the excluded scanners themselves,
+        since those never make it into Bermuda's own roster. Excluded scanners
+        that the bluetooth backend doesn't currently know (offline, say) are
+        still listed so that they remain visible and can be un-excluded.
+        """
+        choices: dict[str, str] = {}
+        for hascanner in self._manager.async_current_scanners():
+            address = mac_norm(hascanner.source)
+            device = self.devices.get(address)
+            if device is not None and device.is_scanner:
+                # One of our active scanners, so we know its friendly name.
+                choices[address] = str(device.name)
+            else:
+                choices[address] = str(hascanner.name)
+        for address in self._excluded_scanners:
+            choices.setdefault(address, address)
+        return choices
 
     def _get_device(self, address: str) -> BermudaDevice | None:
         """Search for a device entry based on mac address."""
@@ -1563,7 +1595,15 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         """
         _new_ha_scanners = set[BaseHaScanner]
         # Using new API in 2025.2
-        _new_ha_scanners = set(self._manager.async_current_scanners())
+        #
+        # Scanners the user has excluded are dropped here, at the single point
+        # where the backend's roster enters Bermuda, so that they are not
+        # treated as scanners anywhere else.
+        _new_ha_scanners = {
+            hascanner
+            for hascanner in self._manager.async_current_scanners()
+            if mac_norm(hascanner.source) not in self._excluded_scanners
+        }
 
         if not force and (_new_ha_scanners is self._hascanners or _new_ha_scanners == self._hascanners):
             # No changes.

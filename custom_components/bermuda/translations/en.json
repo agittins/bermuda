@@ -54,6 +54,13 @@
         "title": "Select Devices",
         "description": "Choose which devices you wish to track. If no devices appear below, then Bermuda is not seeing any data coming from Bluetooth scanners. Ensure you have an esphome ble_proxy device, Shelly devices with bluetooth proxy configured or a local bluetooth adaptor."
       },
+      "excludescanners": {
+        "title": "Exclude Scanners",
+        "description": "Choose any bluetooth scanners (proxies) that Bermuda should ignore entirely. An excluded scanner is not used for distances, areas or presence, gets no Bermuda entities, and is not reported for lacking an area. Other integrations can still use it as normal.\n\nThis suits a proxy that is only there to relay connections, or one sitting somewhere that is no use for locating things.",
+        "data": {
+          "excluded_scanners": "Excluded Scanners - Select which Bluetooth scanners Bermuda should ignore."
+        }
+      },
       "calibration1_global": {
         "title": "Calibration 1: Global",
         "description": "This step is to establish some global defaults for distance calculations.\n\n{details}\n{summary}\nExpand for instructions!{summary_end}\n\nIn later steps you can set per-device overrides, so it makes sense to choose your most common hardware as a 'reference pair' for this step. For example, if most of your scanners are ESPHome on a particular board, then choose one of those to use as the reference scanner. Likewise if you have a handful of a particular model of beacon, use one of those as your reference device.\n\n- Choose a device and a scanner below to use as your 'reference pair'\n- Physically place your chosen device at 1m (one metre) from the chosen scanner. Ensure they have a clear line of sight to each other, and avoid having them close to any organic life-forms which might interfere with the signal.\n- Click 'SUBMIT' and note the RSSI values in the table that will appear below. You can click 'SUBMIT' again at any time to refresh the values.\n- Once you have a stable signal strength, put that value into the `reference_power` field and click 'SUBMIT'.\n- You should now see the updated values, and the estimated distances should be close to 1 metre. Repeat as required until you are happy with the result.\n- Now move the device so that it is further from the scanner and measure this distance with a tape measure. Around 5 metres might be a good distance - the exact distance doesn't matter, but keeping a clear line of sight is important, and you might find longer distances will give you more accuracy, generally.\n- With the device at the new distance, click 'SUBMIT' again and you should see the most recent measurements will reflect the new distance, but will probably be inaccurate.\n- Experiment with different values for `attenuation` and clicking 'SUBMIT', until you get the estimated measurements to agree with your physical measurement.\n- Once you are happy with the calibration, tick 'Save and Close' and click 'SUBMIT'.\n{details_end}\n{suffix}",
@@ -121,7 +128,7 @@
   "issues": {
     "scanner_without_area": {
       "title": "Some Bluetooth Proxies don't have an AREA",
-      "description": "Bermuda requires all bluetooth proxies to have a valid area assigned in order to work correctly. Assign an area by visiting each proxy's device page (via `Devices and Services`), and click the pencil icon in the top-right to assign an area. The following proxies are missing an area assignment:\n\n{scannerlist}"
+      "description": "Bermuda requires all bluetooth proxies to have a valid area assigned in order to work correctly. Assign an area by visiting each proxy's device page (via `Devices and Services`), and click the pencil icon in the top-right to assign an area. If a proxy should not be used by Bermuda at all, you can instead exclude it under `Exclude Scanners` in Bermuda's configuration. The following proxies are missing an area assignment:\n\n{scannerlist}"
     }
   }
 }

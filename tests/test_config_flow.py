@@ -17,6 +17,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bermuda.config_flow import BermudaOptionsFlowHandler
 from custom_components.bermuda.const import CONF_DEVICES
+from custom_components.bermuda.const import CONF_EXCLUDED_SCANNERS
 from custom_components.bermuda.const import CONF_RSSI_OFFSETS
 from custom_components.bermuda.const import CONF_SAVE_AND_CLOSE
 from custom_components.bermuda.const import CONF_SCANNER_INFO
@@ -105,6 +106,45 @@ async def test_options_flow(hass: HomeAssistant, setup_bermuda_entry: MockConfig
 
     # Verify that the options were updated
     assert setup_bermuda_entry.options == MOCK_OPTIONS_GLOBALS
+
+
+async def test_options_flow_excludescanners(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
+    """Excluding scanners saves their addresses, and the reloaded coordinator honours them."""
+    choices = {
+        "aa:bb:cc:dd:ee:01": "Office proxy",
+        "aa:bb:cc:dd:ee:02": "Kitchen repeater",
+        "aa:bb:cc:dd:ee:03": "attic proxy",
+    }
+    with patch.object(BermudaDataUpdateCoordinator, "get_scanner_exclusion_choices", return_value=choices):
+        result = await hass.config_entries.options.async_init(setup_bermuda_entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], user_input={"next_step_id": "excludescanners"}
+        )
+
+        assert result.get("type") == FlowResultType.FORM
+        assert result.get("step_id") == "excludescanners"
+
+        # Every scanner is offered, sorted by name (case-insensitively), and several can be chosen.
+        (selector,) = result["data_schema"].schema.values()
+        assert selector.config["multiple"] is True
+        assert [option["value"] for option in selector.config["options"]] == [
+            "aa:bb:cc:dd:ee:03",
+            "aa:bb:cc:dd:ee:02",
+            "aa:bb:cc:dd:ee:01",
+        ]
+        assert selector.config["options"][1]["label"] == "Kitchen repeater [AA:BB:CC:DD:EE:02]"
+
+        excluded = ["aa:bb:cc:dd:ee:02", "aa:bb:cc:dd:ee:03"]
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], user_input={CONF_EXCLUDED_SCANNERS: excluded}
+        )
+
+    assert result.get("type") == FlowResultType.CREATE_ENTRY
+    assert setup_bermuda_entry.options == {CONF_EXCLUDED_SCANNERS: excluded}
+
+    # Saving the options reloads the entry, building a new coordinator.
+    await hass.async_block_till_done()
+    assert setup_bermuda_entry.runtime_data.coordinator._excluded_scanners == frozenset(excluded)
 
 
 def _fake_scanners() -> list[SimpleNamespace]:

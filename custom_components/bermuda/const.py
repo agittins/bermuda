@@ -161,6 +161,9 @@ DOCS[CONF_DEVICES] = "Identifies which bluetooth devices we wish to expose"
 
 CONF_SCANNERS = "configured_scanners"
 
+CONF_EXCLUDED_SCANNERS = "excluded_scanners"
+DOCS[CONF_EXCLUDED_SCANNERS] = "Addresses of bluetooth scanners (proxies) that Bermuda should ignore entirely."
+
 
 CONF_MAX_RADIUS, DEFAULT_MAX_RADIUS = "max_area_radius", 20
 DOCS[CONF_MAX_RADIUS] = "For simple area-detection, max radius from receiver"
