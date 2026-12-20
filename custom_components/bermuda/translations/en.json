@@ -130,10 +130,32 @@
       "title": "Bluetooth proxy {scanner} doesn't have an AREA",
       "fix_flow": {
         "step": {
-          "confirm": {
+          "init": {
             "title": "Bluetooth proxy without an AREA",
-            "description": "Bermuda requires each bluetooth proxy it uses to have a valid area assigned in order to work correctly, and this one has none:\n\n**{scanner}**\n\nTo keep using this proxy, close this dialog and assign it an area: visit the proxy's device page (via `Devices and Services`) and click the pencil icon in the top-right. This repair will then clear by itself.\n\nIf Bermuda should not use this proxy at all, click `Submit` to exclude it. An excluded proxy is ignored entirely by Bermuda, and you can include it again under `Exclude Scanners` in Bermuda's configuration."
+            "description": "Bermuda requires each bluetooth proxy it uses to have a valid area assigned in order to work correctly, and this one has none:\n\n**{scanner}**\n\nChoose what to do about it:",
+            "menu_options": {
+              "assign_area": "Assign an area to this proxy",
+              "exclude": "Exclude this proxy from Bermuda",
+              "ignore": "Ignore this repair"
+            },
+            "menu_option_descriptions": {
+              "assign_area": "Choose the area the proxy is in. Bermuda will then use the proxy to locate devices.",
+              "exclude": "Bermuda will ignore the proxy entirely. You can include it again under `Exclude Scanners` in Bermuda's configuration.",
+              "ignore": "Leave the proxy as it is, and stop showing this repair."
+            }
+          },
+          "assign_area": {
+            "title": "Assign an area",
+            "description": "Choose the area that this proxy is in:\n\n**{scanner}**\n\nThe area is applied to the proxy's devices that don't have one yet.",
+            "data": {
+              "area": "Area"
+            },
+            "submit": "Assign area"
           }
+        },
+        "abort": {
+          "ignored": "This repair is now ignored. You can find it again under `Show ignored repairs`.",
+          "device_not_found": "Could not find a device for {scanner} to assign the area to. Assign an area on the proxy's device page (via `Devices and Services`) instead."
         }
       }
     }

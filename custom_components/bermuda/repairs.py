@@ -6,7 +6,9 @@ from typing import TYPE_CHECKING
 
 import voluptuous as vol
 from homeassistant.components.repairs import ConfirmRepairFlow, RepairsFlow
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.selector import AreaSelector
 
 from .const import CONF_EXCLUDED_SCANNERS, DOMAIN, REPAIR_SCANNER_WITHOUT_AREA
 from .util import mac_norm
@@ -15,47 +17,99 @@ if TYPE_CHECKING:
     from homeassistant import data_entry_flow
     from homeassistant.core import HomeAssistant
 
+CONF_AREA = "area"
 
-class ExcludeScannerRepairFlow(RepairsFlow):
+
+class ScannerWithoutAreaRepairFlow(RepairsFlow):
     """
-    Fix a "scanner has no area" repair by excluding that scanner from Bermuda.
+    Offer the ways out of a "scanner has no area" repair.
 
-    Assigning the scanner an area clears the repair on its own, so the only
-    thing left for a fix flow to do is the other way out: tell Bermuda to
-    ignore the scanner altogether.
+    The flow opens on a menu, so that each choice is labelled with what it
+    does: give the scanner an area, exclude the scanner from Bermuda, or
+    ignore the repair.
     """
 
     def __init__(self, address: str) -> None:
         """Initialise with the address of the scanner this repair is about."""
         self._address = mac_norm(address)
 
-    async def async_step_init(self, user_input: dict[str, str] | None = None) -> data_entry_flow.FlowResult:
-        """Handle the first step of the fix flow."""
-        return await self.async_step_confirm()
+    def _placeholders(self) -> dict[str, str] | None:
+        """The issue's own placeholders (naming the scanner), for our step texts."""
+        if issue := ir.async_get(self.hass).async_get_issue(self.handler, self.issue_id):
+            return issue.translation_placeholders
+        return None
 
-    async def async_step_confirm(self, user_input: dict[str, str] | None = None) -> data_entry_flow.FlowResult:
-        """Ask for confirmation, then add the scanner to the excluded scanners."""
+    async def async_step_init(self, user_input: dict[str, str] | None = None) -> data_entry_flow.FlowResult:
+        """Show the available actions."""
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["assign_area", "exclude", "ignore"],
+            description_placeholders=self._placeholders(),
+        )
+
+    async def async_step_assign_area(self, user_input: dict[str, str] | None = None) -> data_entry_flow.FlowResult:
+        """Ask for an area, and assign it to the scanner's device(s)."""
         if user_input is not None:
-            for entry in self.hass.config_entries.async_entries(DOMAIN):
-                excluded = {mac_norm(address) for address in entry.options.get(CONF_EXCLUDED_SCANNERS, [])}
-                if self._address not in excluded:
-                    # Updating the options reloads the entry, and the new
-                    # coordinator will no longer treat this as a scanner.
-                    self.hass.config_entries.async_update_entry(
-                        entry,
-                        options={**entry.options, CONF_EXCLUDED_SCANNERS: sorted(excluded | {self._address})},
-                    )
+            devreg = dr.async_get(self.hass)
+            devices = self._scanner_registry_devices(devreg)
+            if not devices:
+                return self.async_abort(reason="device_not_found", description_placeholders=self._placeholders())
+            for device in devices:
+                # A proxy is commonly several devices in the registry (the
+                # bluetooth integration's, ESPHome's or Shelly's, and our own).
+                # They are one physical thing, so fill in all that lack an area
+                # but leave alone any the user has already placed.
+                if device.area_id is None:
+                    devreg.async_update_device(device.id, area_id=user_input[CONF_AREA])
+            # The coordinator picks the change up from the device registry.
             return self.async_create_entry(data={})
 
-        description_placeholders = None
-        if issue := ir.async_get(self.hass).async_get_issue(self.handler, self.issue_id):
-            description_placeholders = issue.translation_placeholders
-
         return self.async_show_form(
-            step_id="confirm",
-            data_schema=vol.Schema({}),
-            description_placeholders=description_placeholders,
+            step_id="assign_area",
+            data_schema=vol.Schema({vol.Required(CONF_AREA): AreaSelector()}),
+            description_placeholders=self._placeholders(),
         )
+
+    async def async_step_exclude(self, user_input: dict[str, str] | None = None) -> data_entry_flow.FlowResult:
+        """Add the scanner to the excluded scanners."""
+        for entry in self.hass.config_entries.async_entries(DOMAIN):
+            excluded = {mac_norm(address) for address in entry.options.get(CONF_EXCLUDED_SCANNERS, [])}
+            if self._address not in excluded:
+                # Updating the options reloads the entry, and the new
+                # coordinator will no longer treat this as a scanner.
+                self.hass.config_entries.async_update_entry(
+                    entry,
+                    options={**entry.options, CONF_EXCLUDED_SCANNERS: sorted(excluded | {self._address})},
+                )
+        return self.async_create_entry(data={})
+
+    async def async_step_ignore(self, user_input: dict[str, str] | None = None) -> data_entry_flow.FlowResult:
+        """
+        Ignore the repair, as the "Ignore" button on a non-fixable repair does.
+
+        Home Assistant only offers that button on repairs without a fix flow,
+        so we provide the same thing here. Ending on an abort keeps the (now
+        ignored) repair, where finishing the flow would delete it.
+        """
+        ir.async_ignore_issue(self.hass, self.handler, self.issue_id, True)
+        return self.async_abort(reason="ignored", description_placeholders=self._placeholders())
+
+    def _scanner_registry_devices(self, devreg: dr.DeviceRegistry) -> list[dr.DeviceEntry]:
+        """Return the device registry entries that are this scanner."""
+        address_ble = address_wifi = None
+        for entry in self.hass.config_entries.async_entries(DOMAIN):
+            coordinator = getattr(getattr(entry, "runtime_data", None), "coordinator", None)
+            if coordinator is not None and (scanner := coordinator.devices.get(self._address)) is not None:
+                address_ble = scanner.address_ble_mac
+                address_wifi = scanner.address_wifi_mac
+        connections = {
+            (dr.CONNECTION_BLUETOOTH, (address_ble or self._address).upper()),
+            (dr.CONNECTION_NETWORK_MAC, (address_wifi or self._address).lower()),
+        }
+        # See BermudaDevice.async_as_scanner_resolve_device_entries for why both calls.
+        if hasattr(devreg, "async_get_devices"):
+            return list(devreg.async_get_devices(connections=connections))
+        return list(devreg.devices.get_entries(None, connections=connections))
 
 
 async def async_create_fix_flow(
@@ -65,5 +119,5 @@ async def async_create_fix_flow(
 ) -> RepairsFlow:
     """Create the flow that fixes the given issue."""
     if issue_id.startswith(REPAIR_SCANNER_WITHOUT_AREA) and data and isinstance(address := data.get("address"), str):
-        return ExcludeScannerRepairFlow(address)
+        return ScannerWithoutAreaRepairFlow(address)
     return ConfirmRepairFlow()

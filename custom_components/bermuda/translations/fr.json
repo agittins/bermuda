@@ -119,10 +119,32 @@
       "title": "Le proxy Bluetooth {scanner} n'a pas de ZONE",
       "fix_flow": {
         "step": {
-          "confirm": {
+          "init": {
             "title": "Proxy Bluetooth sans ZONE",
-            "description": "Pour fonctionner correctement, Bermuda exige que chaque proxy Bluetooth qu'il utilise ait une zone valide attribuée, et celui-ci n'en a pas :\n\n**{scanner}**\n\nPour continuer à utiliser ce proxy, fermez cette fenêtre et attribuez-lui une zone : ouvrez la page du proxy (via `Paramètres > Appareils et services`) et cliquez sur l'icône crayon en haut à droite. Cette réparation disparaîtra alors d'elle-même.\n\nSi Bermuda ne doit pas du tout utiliser ce proxy, cliquez sur `Valider` pour l'exclure. Un proxy exclu est entièrement ignoré par Bermuda, et vous pouvez le réintégrer via `Exclude Scanners` dans la configuration de Bermuda."
+            "description": "Pour fonctionner correctement, Bermuda exige que chaque proxy Bluetooth qu'il utilise ait une zone valide attribuée, et celui-ci n'en a pas :\n\n**{scanner}**\n\nChoisissez quoi faire :",
+            "menu_options": {
+              "assign_area": "Attribuer une zone à ce proxy",
+              "exclude": "Exclure ce proxy de Bermuda",
+              "ignore": "Ignorer cette réparation"
+            },
+            "menu_option_descriptions": {
+              "assign_area": "Choisissez la zone où se trouve le proxy. Bermuda l'utilisera alors pour localiser les appareils.",
+              "exclude": "Bermuda ignorera entièrement ce proxy. Vous pourrez le réintégrer via `Exclude Scanners` dans la configuration de Bermuda.",
+              "ignore": "Laisser le proxy tel quel et ne plus afficher cette réparation."
+            }
+          },
+          "assign_area": {
+            "title": "Attribuer une zone",
+            "description": "Choisissez la zone où se trouve ce proxy :\n\n**{scanner}**\n\nLa zone est appliquée aux appareils du proxy qui n'en ont pas encore.",
+            "data": {
+              "area": "Zone"
+            },
+            "submit": "Attribuer la zone"
           }
+        },
+        "abort": {
+          "ignored": "Cette réparation est maintenant ignorée. Vous pouvez la retrouver via `Afficher les réparations ignorées`.",
+          "device_not_found": "Impossible de trouver un appareil pour {scanner} auquel attribuer la zone. Attribuez plutôt une zone depuis la page de l'appareil du proxy (via `Paramètres > Appareils et services`)."
         }
       }
     }

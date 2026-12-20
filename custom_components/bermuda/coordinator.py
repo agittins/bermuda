@@ -1650,13 +1650,13 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
         Given {address: friendly name} of the scanners currently missing an
         area, this ensures each has its own repair, and clears the repairs of
         scanners that are no longer in that state (given an area, excluded, or
-        gone). Each repair is fixable: its fix flow excludes that scanner.
+        gone). Each repair is fixable: its fix flow (see repairs.py) offers to
+        assign an area, to exclude the scanner, or to ignore the repair.
 
         Repairs that are still valid are left alone rather than re-created, so
         that one the user has chosen to ignore stays ignored.
         """
-        if self._scanners_without_areas == scanners:
-            return
+        issue_registry = ir.async_get(self.hass)
 
         if self._scanners_without_areas is None:
             # Our first pass. The entry may have just been reloaded (which is how
@@ -1665,7 +1665,7 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             # repair that earlier versions used.
             previous_ids = {
                 issue_id
-                for domain, issue_id in ir.async_get(self.hass).issues
+                for domain, issue_id in issue_registry.issues
                 if domain == DOMAIN and issue_id.startswith(REPAIR_SCANNER_WITHOUT_AREA)
             }
             previous: dict[str, str] = {}
@@ -1678,12 +1678,15 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)
 
         for address, name in scanners.items():
-            if previous.get(address) == name:
+            issue_id = f"{REPAIR_SCANNER_WITHOUT_AREA}_{address}"
+            # A finished fix flow deletes its repair, so also check that ours is
+            # still there: if the scanner still has no area after all, say so again.
+            if previous.get(address) == name and issue_registry.async_get_issue(DOMAIN, issue_id) is not None:
                 continue
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,
-                f"{REPAIR_SCANNER_WITHOUT_AREA}_{address}",
+                issue_id,
                 translation_key=REPAIR_SCANNER_WITHOUT_AREA,
                 translation_placeholders={"scanner": name},
                 data={"address": address},

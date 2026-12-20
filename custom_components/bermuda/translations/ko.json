@@ -119,10 +119,32 @@
             "title": "블루투스 프록시 {scanner}에 '구역(AREA)'이 없습니다",
             "fix_flow": {
                 "step": {
-                    "confirm": {
+                    "init": {
                         "title": "구역(AREA)이 없는 블루투스 프록시",
-                        "description": "Bermuda가 올바르게 작동하려면 사용하는 모든 블루투스 프록시에 유효한 구역이 할당되어야 하지만, 이 프록시에는 구역이 없습니다:\n\n**{scanner}**\n\n이 프록시를 계속 사용하려면 이 창을 닫고 구역을 할당하세요. 프록시의 장치 페이지(`설정 > 장치 및 서비스` 경유)를 방문하여 오른쪽 상단의 연필 아이콘을 클릭하면 됩니다. 그러면 이 수리 항목은 자동으로 사라집니다.\n\nBermuda가 이 프록시를 전혀 사용하지 않아야 한다면 `확인`을 클릭하여 제외하세요. 제외된 프록시는 Bermuda에서 완전히 무시되며, Bermuda 설정의 `Exclude Scanners`에서 다시 포함할 수 있습니다."
+                        "description": "Bermuda가 올바르게 작동하려면 사용하는 모든 블루투스 프록시에 유효한 구역이 할당되어야 하지만, 이 프록시에는 구역이 없습니다:\n\n**{scanner}**\n\n어떻게 처리할지 선택하세요:",
+                        "menu_options": {
+                            "assign_area": "이 프록시에 구역 할당",
+                            "exclude": "이 프록시를 Bermuda에서 제외",
+                            "ignore": "이 수리 항목 무시"
+                        },
+                        "menu_option_descriptions": {
+                            "assign_area": "프록시가 있는 구역을 선택하세요. 그러면 Bermuda가 이 프록시를 사용해 기기의 위치를 파악합니다.",
+                            "exclude": "Bermuda가 이 프록시를 완전히 무시합니다. Bermuda 설정의 `Exclude Scanners`에서 다시 포함할 수 있습니다.",
+                            "ignore": "프록시를 그대로 두고 이 수리 항목을 더 이상 표시하지 않습니다."
+                        }
+                    },
+                    "assign_area": {
+                        "title": "구역 할당",
+                        "description": "이 프록시가 있는 구역을 선택하세요:\n\n**{scanner}**\n\n구역은 이 프록시의 장치 중 아직 구역이 없는 장치에 적용됩니다.",
+                        "data": {
+                            "area": "구역"
+                        },
+                        "submit": "구역 할당"
                     }
+                },
+                "abort": {
+                    "ignored": "이 수리 항목은 이제 무시됩니다. `무시된 수리 항목 표시`에서 다시 찾을 수 있습니다.",
+                    "device_not_found": "{scanner}에 구역을 할당할 장치를 찾을 수 없습니다. 대신 프록시의 장치 페이지(`설정 > 장치 및 서비스` 경유)에서 구역을 할당하세요."
                 }
             }
         }

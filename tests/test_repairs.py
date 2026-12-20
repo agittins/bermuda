@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from homeassistant.components.repairs import ConfirmRepairFlow
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -16,7 +17,7 @@ from custom_components.bermuda.const import CONF_MAX_RADIUS
 from custom_components.bermuda.const import DOMAIN
 from custom_components.bermuda.const import REPAIR_SCANNER_WITHOUT_AREA
 from custom_components.bermuda.coordinator import BermudaDataUpdateCoordinator
-from custom_components.bermuda.repairs import ExcludeScannerRepairFlow
+from custom_components.bermuda.repairs import ScannerWithoutAreaRepairFlow
 from custom_components.bermuda.repairs import async_create_fix_flow
 
 KITCHEN = "aa:bb:cc:dd:ee:01"
@@ -91,22 +92,29 @@ async def test_new_coordinator_sweeps_repairs_left_by_the_previous_one(hass: Hom
     assert _bermuda_issue_ids(hass) == {_issue_id(ATTIC)}
 
 
+async def test_deleted_repair_is_raised_again_if_still_without_area(hass: HomeAssistant):
+    """A finished fix flow deletes its repair; if the scanner still has no area, it returns."""
+    coordinator = SimpleNamespace(hass=hass, _scanners_without_areas=None)
+    _manage(coordinator, {KITCHEN: "Kitchen repeater"})
+    ir.async_delete_issue(hass, DOMAIN, _issue_id(KITCHEN))
+
+    _manage(coordinator, {KITCHEN: "Kitchen repeater"})
+
+    assert _bermuda_issue_ids(hass) == {_issue_id(KITCHEN)}
+
+
 async def test_fix_flow_is_chosen_by_issue(hass: HomeAssistant):
-    """The exclude flow is used for area repairs; anything else just gets a confirmation."""
+    """Area repairs get the menu flow; anything else just gets a confirmation."""
     flow = await async_create_fix_flow(hass, _issue_id(KITCHEN), {"address": KITCHEN})
-    assert isinstance(flow, ExcludeScannerRepairFlow)
+    assert isinstance(flow, ScannerWithoutAreaRepairFlow)
 
     assert isinstance(await async_create_fix_flow(hass, "something_else", None), ConfirmRepairFlow)
     assert isinstance(await async_create_fix_flow(hass, _issue_id(KITCHEN), None), ConfirmRepairFlow)
 
 
-async def test_fix_flow_excludes_the_scanner(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
-    """Fixing the repair adds that scanner to the excluded scanners, keeping other options."""
+async def _start_flow(hass: HomeAssistant, address: str = KITCHEN) -> ScannerWithoutAreaRepairFlow:
+    """Raise the repair for a scanner and return its fix flow, ready to step through."""
     assert await async_setup_component(hass, "repairs", {})
-    hass.config_entries.async_update_entry(
-        setup_bermuda_entry, options={CONF_MAX_RADIUS: 12.0, CONF_EXCLUDED_SCANNERS: [ATTIC]}
-    )
-    await hass.async_block_till_done()
     ir.async_create_issue(
         hass,
         DOMAIN,
@@ -117,23 +125,97 @@ async def test_fix_flow_excludes_the_scanner(hass: HomeAssistant, setup_bermuda_
         severity=ir.IssueSeverity.ERROR,
         is_fixable=True,
     )
-
-    flow = await async_create_fix_flow(hass, _issue_id(KITCHEN), {"address": KITCHEN.upper()})
+    flow = await async_create_fix_flow(hass, _issue_id(KITCHEN), {"address": address})
     flow.hass = hass
     flow.handler = DOMAIN
     flow.issue_id = _issue_id(KITCHEN)
+    return flow
+
+
+async def test_fix_flow_opens_on_a_menu_of_actions(hass: HomeAssistant):
+    """The first step names each action, rather than offering a bare "submit"."""
+    flow = await _start_flow(hass)
 
     result = await flow.async_step_init()
-    assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == "confirm"
+
+    assert result["type"] == FlowResultType.MENU
+    assert result["step_id"] == "init"
+    assert result["menu_options"] == ["assign_area", "exclude", "ignore"]
     assert result["description_placeholders"] == {"scanner": "Kitchen repeater"}
-    # Nothing is changed until the user confirms.
+
+
+async def test_fix_flow_excludes_the_scanner(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
+    """The exclude action adds that scanner to the excluded scanners, keeping other options."""
+    hass.config_entries.async_update_entry(
+        setup_bermuda_entry, options={CONF_MAX_RADIUS: 12.0, CONF_EXCLUDED_SCANNERS: [ATTIC]}
+    )
+    await hass.async_block_till_done()
+    flow = await _start_flow(hass, KITCHEN.upper())
+
+    # Merely opening the menu changes nothing.
+    await flow.async_step_init()
     assert setup_bermuda_entry.options[CONF_EXCLUDED_SCANNERS] == [ATTIC]
 
-    result = await flow.async_step_confirm({})
+    result = await flow.async_step_exclude()
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert setup_bermuda_entry.options == {CONF_MAX_RADIUS: 12.0, CONF_EXCLUDED_SCANNERS: [KITCHEN, ATTIC]}
 
     # The options change reloads the entry, and the new coordinator honours it.
     await hass.async_block_till_done()
     assert setup_bermuda_entry.runtime_data.coordinator._excluded_scanners == frozenset({KITCHEN, ATTIC})
+
+
+async def test_fix_flow_assigns_an_area(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
+    """The area action fills in the area on the scanner's devices that lack one."""
+    devreg = dr.async_get(hass)
+    other_entry = MockConfigEntry(domain="other")
+    other_entry.add_to_hass(hass)
+    # The bluetooth integration's device for the proxy, which has no area...
+    bt_device = devreg.async_get_or_create(
+        config_entry_id=other_entry.entry_id, connections={(dr.CONNECTION_BLUETOOTH, KITCHEN.upper())}
+    )
+    # ...our own device for it, which the user has already placed elsewhere...
+    own_device = devreg.async_get_or_create(
+        config_entry_id=setup_bermuda_entry.entry_id,
+        connections={(dr.CONNECTION_BLUETOOTH, KITCHEN.upper())},
+    )
+    devreg.async_update_device(own_device.id, area_id="garage")
+    # ...and an unrelated device, which must be left alone.
+    unrelated = devreg.async_get_or_create(
+        config_entry_id=other_entry.entry_id, connections={(dr.CONNECTION_BLUETOOTH, ATTIC.upper())}
+    )
+    flow = await _start_flow(hass)
+
+    result = await flow.async_step_assign_area()
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "assign_area"
+    assert devreg.async_get(bt_device.id).area_id is None
+
+    result = await flow.async_step_assign_area({"area": "kitchen"})
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert devreg.async_get(bt_device.id).area_id == "kitchen"
+    assert devreg.async_get(own_device.id).area_id == "garage"
+    assert devreg.async_get(unrelated.id).area_id is None
+
+
+async def test_fix_flow_assign_area_without_a_device_aborts(hass: HomeAssistant):
+    """With no registry device to place, say so rather than claiming the repair is fixed."""
+    flow = await _start_flow(hass)
+
+    result = await flow.async_step_assign_area({"area": "kitchen"})
+
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "device_not_found"
+
+
+async def test_fix_flow_ignore_keeps_the_repair_but_ignored(hass: HomeAssistant):
+    """The ignore action behaves like Home Assistant's own "Ignore" button."""
+    flow = await _start_flow(hass)
+
+    result = await flow.async_step_ignore()
+
+    # An abort, so that the repairs flow manager does not delete the issue.
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "ignored"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, _issue_id(KITCHEN)).dismissed_version is not None
