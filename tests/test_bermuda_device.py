@@ -7,7 +7,9 @@ import pytest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from homeassistant.components.bluetooth import BaseHaScanner, BaseHaRemoteScanner
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.json import JSONEncoder
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.bermuda.bermuda_advert import BermudaAdvert
 from custom_components.bermuda.bermuda_device import BermudaDevice
 from custom_components.bermuda.const import ICON_DEFAULT_AREA, ICON_DEFAULT_FLOOR
@@ -278,6 +280,33 @@ def test_scanner_resolves_devices_through_public_lookup(
     assert bermuda_scanner.entry_id == "bluetooth_device"
     assert bermuda_scanner.name_devreg == "Bluetooth scanner"
     update_area.assert_called_once_with("living_room")
+
+
+@pytest.mark.parametrize("registered_as", ["AA:BB:CC:DD:EE:0A", "aa:bb:cc:dd:ee:0a"])
+def test_scanner_is_found_whatever_the_case_of_its_registered_address(
+    hass, mock_coordinator, mock_scanner, registered_as
+):
+    """
+    Some integrations register the bluetooth connection in lowercase.
+
+    Home Assistant normalises "mac" connections but not "bluetooth" ones, so
+    the lookup has to ask for both (#934).
+    """
+    entry = MockConfigEntry(domain="unifi_ble")
+    entry.add_to_hass(hass)
+    registry = dr.async_get(hass)
+    access_point = registry.async_get_or_create(
+        config_entry_id=entry.entry_id, connections={("bluetooth", registered_as)}, name="Hallway AP"
+    )
+    mock_coordinator.dr = registry
+    mock_scanner.source = "AA:BB:CC:DD:EE:0A"
+    scanner = BermudaDevice(address=mock_scanner.source, coordinator=mock_coordinator)
+
+    scanner.async_as_scanner_init(mock_scanner)
+
+    assert scanner.entry_id == access_point.id
+    assert scanner.name_devreg == "Hallway AP"
+    assert scanner.address_ble_mac == "aa:bb:cc:dd:ee:0a"
 
 
 def test_metadevice_does_not_recalculate_its_sources_adverts(mock_coordinator, bermuda_scanner):
