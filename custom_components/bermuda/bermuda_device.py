@@ -331,7 +331,9 @@ class BermudaDevice:
         # on the *assumption* that there won't be overlap between devices.
         for offset in range(-3, 3):
             if (altmac := mac_math_offset(self.address, offset)) is not None:
+                # HA doesn't normalise bluetooth addresses, some integrations store them in lowercase
                 connlist.add(("bluetooth", altmac.upper()))
+                connlist.add(("bluetooth", altmac))
                 connlist.add(("mac", altmac))
                 maclist.add(altmac)
 
