@@ -1,0 +1,127 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Trilateración BLE de Bermuda",
+        "description": "Si necesitas ayuda con la configuración, echa un vistazo a nuestra [página de GitHub]({url})",
+        "data": {
+          "username": "Nombre de usuario",
+          "password": "Contraseña"
+        }
+      }
+    },
+    "error": {
+      "auth": "El nombre de usuario o la contraseña no son correctos."
+    },
+    "abort": {
+      "single_instance_allowed": "Solo se permite una única instancia."
+    }
+  },
+  "options": {
+    "error": {
+      "some_active": "Tienes al menos algunos dispositivos activos, eso es bueno.",
+      "no_scanners": "Tienes que configurar algunos escáneres Bluetooth antes de que Bermuda tenga con qué trabajar. \nCualquiera de estos te servirá para empezar: un bluetooth_proxy de ESPHome, un proxy Bluetooth de Shelly o un adaptador Bluetooth local.",
+      "no_devices": "Tus escáneres no están enviando información sobre ningún dispositivo Bluetooth en este momento. \nTendrás que solucionarlo para que Bermuda pueda serte de mucha ayuda."
+    },
+    "step": {
+      "init": {
+        "title": "Configurar Bermuda",
+        "description": "Bermuda puede ver actualmente:\n- {device_counter_active} activos de {device_counter_devices} dispositivos Bluetooth.\n- {scanner_counter_active} activos de {scanner_counter_scanners} escáneres Bluetooth.\n\n{status}"
+      },
+      "globalopts": {
+        "title": "Ajustes globales",
+        "data": {
+          "max_area_radius": "Radio máximo en metros para la detección simple de ÁREA",
+          "max_velocity": "Velocidad máxima en metros por segundo: ignora las lecturas que impliquen un alejamiento más rápido que este límite. 3 m/s (10 km/h) es un buen valor.",
+          "devtracker_nothome_timeout": "Tiempo de espera del rastreador de dispositivos en segundos para considerar que un dispositivo está `Fuera de casa`.",
+          "update_interval": "Intervalo de actualización: cada cuánto (en segundos) se actualizan las lecturas de los sensores.",
+          "smoothing_samples": "Muestras de suavizado: cuántas muestras se usan para suavizar las lecturas de distancia.",
+          "attenuation": "Atenuación: factor de atenuación del entorno para el cálculo y la calibración de la distancia.",
+          "ref_power": "Potencia de referencia: RSSI predeterminado a 1 metro de distancia, para la calibración de la distancia.",
+          "configured_devices": "Dispositivos configurados: selecciona qué dispositivos Bluetooth o balizas rastrear con sensores."
+        },
+        "data_description": {
+          "max_area_radius": "En la función simple de `ÁREA`, un dispositivo se marcará como situado en el ÁREA de su receptor más cercano si está dentro de este radio. Si estableces un radio pequeño, los dispositivos pasarán a `unknown` entre receptores, pero si estableces uno grande, siempre aparecerán en su área más cercana.",
+          "max_velocity": "Si una lectura implica que un dispositivo se aleja más rápido que esto, la ignoramos. Los humanos suelen caminar a 1,4 m/s; si llevan unas tijeras en la mano, se mueven a 3 m/s.",
+          "devtracker_nothome_timeout": "Con qué rapidez se marcan las entidades device_tracker como `not_home` tras dejar de ver anuncios. Entre 30 y 300 segundos probablemente sea buena opción.",
+          "update_interval": "Las reducciones de distancia seguirán notificándose de inmediato, pero este intervalo limitará la frecuencia con la que se notifican los aumentos de distancia para reducir el crecimiento de tu base de datos.",
+          "smoothing_samples": "Cuántas muestras se promedian para suavizar la distancia. Números mayores hacen que los aumentos de distancia sean más lentos. Las reducciones de distancia no se ven afectadas. 10 o 20 parece buen valor.",
+          "attenuation": "Tras fijar ref_power a 1 metro, ajusta la atenuación para que las demás distancias se lean correctamente, más o menos.",
+          "ref_power": "Coloca tu baliza más habitual a 1 metro (3,28') de tu proxy o escáner más habitual. Ajusta ref_power hasta que el sensor de distancia muestre una distancia mínima (no media) de 1 metro."
+        }
+      },
+      "selectdevices": {
+        "title": "Seleccionar dispositivos",
+        "description": "Elige qué dispositivos quieres rastrear. Si no aparece ningún dispositivo abajo, Bermuda no está recibiendo datos de los escáneres Bluetooth. Asegúrate de tener un dispositivo ble_proxy de ESPHome, dispositivos Shelly con un proxy Bluetooth configurado o un adaptador Bluetooth local."
+      },
+      "calibration1_global": {
+        "title": "Calibración 1: global",
+        "description": "Este paso sirve para establecer unos valores globales predeterminados para los cálculos de distancia.\n\n{details}\n{summary}\n¡Expandir para ver las instrucciones!{summary_end}\n\nEn pasos posteriores podrás definir ajustes específicos por dispositivo, así que conviene elegir tu hardware más común como «pareja de referencia» para este paso. Por ejemplo, si la mayoría de tus escáneres son ESPHome en una placa concreta, elige uno de ellos como escáner de referencia. Igualmente, si tienes varias balizas de un mismo modelo, usa una de ellas como dispositivo de referencia.\n\n- Elige abajo un dispositivo y un escáner para usarlos como «pareja de referencia».\n- Coloca físicamente el dispositivo elegido a 1 m (un metro) del escáner elegido. Asegúrate de que tengan línea de visión directa entre sí y evita que haya seres vivos cerca que puedan interferir con la señal.\n- Haz clic en «ENVIAR» y anota los valores de RSSI de la tabla que aparecerá abajo. Puedes volver a hacer clic en «ENVIAR» en cualquier momento para actualizar los valores.\n- Cuando tengas una intensidad de señal estable, introduce ese valor en el campo `reference_power` y haz clic en «ENVIAR».\n- Ahora deberías ver los valores actualizados y las distancias estimadas deberían estar cerca de 1 metro. Repite el proceso las veces necesarias hasta que el resultado te satisfaga.\n- Ahora mueve el dispositivo para alejarlo del escáner y mide esa distancia con una cinta métrica. Unos 5 metros pueden ser una buena distancia: la distancia exacta no importa, pero es importante mantener la línea de visión directa, y en general las distancias mayores te darán más precisión.\n- Con el dispositivo a la nueva distancia, haz clic de nuevo en «ENVIAR» y deberías ver que las mediciones más recientes reflejan la nueva distancia, aunque probablemente sean inexactas.\n- Prueba distintos valores de `attenuation` y haz clic en «ENVIAR» hasta que las mediciones estimadas coincidan con tu medida física.\n- Cuando estés satisfecho con la calibración, marca «Guardar y cerrar» y haz clic en «ENVIAR».\n{details_end}\n{suffix}",
+        "data": {
+          "configured_devices": "Dispositivo",
+          "configured_scanners": "Escáner",
+          "save_and_close": "Guardar y cerrar",
+          "attenuation": "Atenuación",
+          "ref_power": "Potencia de referencia"
+        },
+        "data_description": {
+          "save_and_close": "Cuando estés satisfecho con la calibración, marca esta casilla y haz clic en Enviar. Tus cambios se guardarán y podrás pasar al siguiente paso de calibración. Deja esta casilla sin marcar mientras ajustas y pruebas los valores.",
+          "attenuation": "Tras ajustar los valores anteriores para lecturas a 1 m de distancia, aleja el dispositivo (por ejemplo, 5 metros) y ajusta la atenuación hasta que las distancias calculadas coincidan con la distancia física entre el escáner y el dispositivo. Haz clic en Enviar para ver las nuevas estimaciones de distancia.",
+          "ref_power": "Para calibrar este valor, coloca el dispositivo a 1 metro del escáner y ajusta el valor hasta que las cifras de arriba reflejen esa distancia de 1 m. Ten en cuenta que los valores solo se recalculan después de hacer clic en Enviar, y que un número más negativo dará como resultado una distancia menor"
+        }
+      },
+      "calibration2_scanners": {
+        "title": "Calibración 2: desfases de RSSI por escáner",
+        "description": "Este paso es opcional, pero resulta útil si tus escáneres tienen distintas sensibilidades o un rendimiento de antena variable. Ajusta el desfase de RSSI de cada escáner hasta que la distancia calculada al dispositivo seleccionado sea correcta. Deja a cero el escáner que usaste en tu «pareja de referencia» del paso 1.\n\n{suffix}",
+        "data": {
+          "configured_devices": "Dispositivo",
+          "save_and_close": "Guardar y cerrar",
+          "scanner_info": "Desfases de RSSI por escáner"
+        },
+        "data_description": {
+          "scanner_info": "Déjalo en cero para aceptar el valor global predeterminado, o introduce un número distinto de cero para desplazar el RSSI informado por ese escáner. Ajusta hasta que la distancia estimada de arriba coincida con la distancia real entre ese escáner y el dispositivo transmisor seleccionado. Los valores negativos aumentarán la distancia y los positivos la disminuirán."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "distance": {
+        "name": "Distancia"
+      },
+      "area": {
+        "name": "Área"
+      }
+    }
+  },
+  "services": {
+    "reload_code": {
+      "name": "Recargar código",
+      "description": "Para desarrollo. Retira Bermuda de la memoria, vuelve a importar sus archivos de Python desde el disco y lo configura de nuevo para que los cambios en el código surtan efecto sin reiniciar Home Assistant. Los cambios en el flujo de configuración y en el manifiesto siguen requiriendo un reinicio."
+    },
+    "dump_devices": {
+      "name": "Volcar dispositivos",
+      "description": "Devuelve la estructura de datos interna, limitada opcionalmente a las direcciones indicadas. Incluye el RSSI y otra información de cada escáner",
+      "fields": {
+        "addresses": {
+          "name": "Direcciones",
+          "description": "Una lista opcional de direcciones MAC separadas por espacios de las que devolver información. Si se deja en blanco, se obtienen todas las direcciones."
+        },
+        "configured_devices": {
+          "name": "Dispositivos configurados",
+          "description": "Selecciónalo para incluir en la salida solo los escáneres y los dispositivos configurados."
+        },
+        "redact": {
+          "name": "Ocultar datos",
+          "description": "Ponlo en TRUE para asegurar que las direcciones MAC se ocultan en la salida por privacidad."
+        }
+      }
+    }
+  },
+  "issues": {
+    "scanner_without_area": {
+      "title": "Algunos proxies Bluetooth no tienen ÁREA",
+      "description": "Bermuda necesita que todos los proxies Bluetooth tengan asignada un área válida para funcionar correctamente. Asigna un área visitando la página del dispositivo de cada proxy (desde `Dispositivos y servicios`) y haciendo clic en el icono del lápiz de la esquina superior derecha. A los siguientes proxies les falta la asignación de área:\n\n{scannerlist}"
+    }
+  }
+}
