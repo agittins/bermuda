@@ -1,0 +1,127 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Bermuda BLE trilaterazioa",
+        "description": "Konfigurazioarekin laguntza behar baduzu, begiratu gure [GitHub orria]({url})",
+        "data": {
+          "username": "Erabiltzaile-izena",
+          "password": "Pasahitza"
+        }
+      }
+    },
+    "error": {
+      "auth": "Erabiltzaile-izena edo pasahitza okerra da."
+    },
+    "abort": {
+      "single_instance_allowed": "Instantzia bakarra onartzen da."
+    }
+  },
+  "options": {
+    "error": {
+      "some_active": "Gutxienez gailu aktibo batzuk dituzu, hori ona da.",
+      "no_scanners": "Bluetooth eskaner batzuk konfiguratu behar dituzu Bermudak lan egiteko zerbait izan dezan. \nHasteko nahikoa da hauetako bat: ESPHome-ko bluetooth_proxy bat, Shelly-ren Bluetooth proxy bat edo tokiko Bluetooth egokitzaile bat.",
+      "no_devices": "Zure eskanerrak ez dira une honetan Bluetooth gailuei buruzko informaziorik bidaltzen ari. \nHori konpondu beharko duzu Bermuda lagungarria izan dakizun."
+    },
+    "step": {
+      "init": {
+        "title": "Konfiguratu Bermuda",
+        "description": "Bermudak une honetan hau ikus dezake:\n- {device_counter_active} aktibo, guztira {device_counter_devices} Bluetooth gailutatik.\n- {scanner_counter_active} aktibo, guztira {scanner_counter_scanners} Bluetooth eskanerretatik.\n\n{status}"
+      },
+      "globalopts": {
+        "title": "Ezarpen orokorrak",
+        "data": {
+          "max_area_radius": "Gehieneko erradioa metrotan, EREMUA modu sinplean detektatzeko",
+          "max_velocity": "Gehieneko abiadura metro segundoko: baztertu muga hau baino azkarrago urruntzea adierazten duten irakurketak. 3 m/s (10 km/h) balio ona da.",
+          "devtracker_nothome_timeout": "Gailuen jarraitzailearen denbora-muga segundotan, gailu bat `Etxetik kanpo` dagoela jotzeko.",
+          "update_interval": "Eguneratze-tartea: sentsoreen irakurketak zenbatero (segundotan) eguneratu.",
+          "smoothing_samples": "Leunketa-laginak: zenbat lagin erabili distantzia-irakurketak leuntzeko.",
+          "attenuation": "Atenuazioa: ingurunearen atenuazio-faktorea distantzia kalkulatzeko eta kalibratzeko.",
+          "ref_power": "Erreferentziako potentzia: metro bateko distantziako RSSI lehenetsia, distantzia kalibratzeko.",
+          "configured_devices": "Konfiguratutako gailuak: hautatu zein Bluetooth gailu edo baliza jarraitu sentsoreekin."
+        },
+        "data_description": {
+          "max_area_radius": "`EREMUA` funtzio sinplean, gailua hurbilen duen hartzailearen EREMUAN dagoela markatuko da, erradio honen barruan badago. Erradio txikia ezartzen baduzu, gailuak `unknown` egoerara pasatuko dira hartzaileen artean daudenean. Erradio handia ezartzen baduzu, berriz, beti agertuko dira hurbilen duten eremuan.",
+          "max_velocity": "Irakurketa batek gailu bat muga hori baino azkarrago urruntzen dela adierazten badu, irakurketa hori baztertzen dugu. Gizakiak normalean 1,4 m/s-ko abiaduran ibiltzen dira. Guraizeak eskuan badituzte, 3 m/s-ko abiaduran mugitzen dira.",
+          "devtracker_nothome_timeout": "Zein azkar markatu device_tracker entitateak `not_home` gisa, iragarkiak ikusteari uzten diogunetik. Seguruenik 30 eta 300 segundo artean ondo dago.",
+          "update_interval": "Distantzia txikitzen denean, irakurketak berehala eguneratzen jarraituko dira. Distantzia handitzen denean, berriz, tarte horrek eguneratzeen maiztasuna mugatuko du, zure datu-basearen hazkundea murrizteko.",
+          "smoothing_samples": "Zenbat lagin batez bestekatu distantzia leuntzeko. Zenbaki handiagoek distantzia motelago handitzea eragiten dute. Distantzia-murrizketei ez die eragiten. 10 edo 20 ondo dagoela dirudi.",
+          "attenuation": "ref_power metro 1ean ezarri ondoren, doitu atenuazioa beste distantziak zuzen irakurtzeko, gutxi gorabehera.",
+          "ref_power": "Jarri zure baliza ohikoena zure proxy edo eskaner ohikoenetik metro batera (3,28'). Doitu ref_power distantzia-sentsoreak gutxieneko distantzia (ez batez bestekoa) metro batekoa dela erakutsi arte."
+        }
+      },
+      "selectdevices": {
+        "title": "Hautatu gailuak",
+        "description": "Aukeratu zein gailuren jarraipena egin nahi duzun. Behean gailurik agertzen ez bada, Bermudak ez du daturik jasotzen Bluetooth eskanerretatik. Ziurtatu hauetako bat duzula: ESPHome-ko ble_proxy gailu bat, Bluetooth proxya konfiguratuta duten Shelly gailuak edo tokiko Bluetooth egokitzaile bat."
+      },
+      "calibration1_global": {
+        "title": "1. kalibrazioa: orokorra",
+        "description": "Urrats honen helburua distantzia-kalkuluetarako balio lehenetsi orokor batzuk ezartzea da.\n\n{details}\n{summary}\nZabaldu jarraibideak ikusteko!{summary_end}\n\nHurrengo urratsetan gailu bakoitzeko balioak gainidatzi ahal izango dituzu. Beraz, zentzuzkoa da zure hardware ohikoena aukeratzea urrats honetarako «erreferentzia-bikote» gisa. Adibidez, zure eskaner gehienek ESPHome erabiltzen badute plaka jakin batean, aukeratu horietako bat erreferentziako eskaner gisa. Era berean, modelo bereko hainbat baliza badituzu, erabili horietako bat erreferentziako gailu gisa.\n\n- Aukeratu behean gailu bat eta eskaner bat zure «erreferentzia-bikote» gisa erabiltzeko\n- Jarri aukeratutako gailua aukeratutako eskanerretik 1 m-ra (metro batera). Ziurtatu bien artean oztoporik ez dagoela, eta saihestu seinalean interferentziak sor ditzaketen bizidunak gertu egotea.\n- Egin klik «BIDALI» botoian eta idatzi behean agertuko den taulako RSSI balioak. Edonoiz egin dezakezu klik berriro «BIDALI» botoian balioak eguneratzeko.\n- Seinale-indar egonkorra duzunean, jarri balio hori `reference_power` eremuan eta egin klik «BIDALI» botoian.\n- Orain balio eguneratuak ikusi beharko zenituzke, eta kalkulatutako distantziek metro batetik gertu egon beharko lukete. Errepikatu behar adina aldiz emaitzarekin pozik egon arte.\n- Orain urrundu gailua eskanerretik eta neurtu distantzia hori zinta metriko batekin. 5 metro inguru distantzia ona izan daiteke: distantzia zehatzak ez du axola, baina garrantzitsua da bien artean oztoporik ez egotea, eta, oro har, distantzia handiagoekin zehaztasun handiagoa lor dezakezu.\n- Gailua distantzia berrian dagoela, egin klik berriro «BIDALI» botoian eta azken neurketek distantzia berria islatu beharko lukete, baina seguruenik ez dira zehatzak izango.\n- Probatu `attenuation` eremuko balio desberdinak eta egin klik «BIDALI» botoian, kalkulatutako neurketak zure neurketa fisikoarekin bat etorri arte.\n- Kalibrazioarekin pozik zaudenean, markatu «Gorde eta itxi» eta egin klik «BIDALI» botoian.\n{details_end}\n{suffix}",
+        "data": {
+          "configured_devices": "Gailua",
+          "configured_scanners": "Eskanerra",
+          "save_and_close": "Gorde eta itxi",
+          "attenuation": "Atenuazioa",
+          "ref_power": "Erreferentziako potentzia"
+        },
+        "data_description": {
+          "save_and_close": "Kalibrazioarekin pozik zaudenean, markatu laukitxo hau eta egin klik Bidali botoian. Zure aldaketak gordeko dira eta hurrengo kalibrazio-urratsera pasa zaitezke. Utzi laukitxo hau markatu gabe ezarpenak doitu eta probatzen dituzun bitartean.",
+          "attenuation": "Goiko ezarpenak 1 m-ko distantzia-irakurketetarako doitu ondoren, urrundu gailua (adibidez, 5 metrora) eta doitu atenuazioa kalkulatutako distantziak eskanerraren eta gailuaren arteko distantzia fisikoarekin bat etorri arte. Egin klik Bidali botoian distantzia-estimazio berriak ikusteko.",
+          "ref_power": "Ezarpen hau kalibratzeko, jarri gailua eskanerretik metro 1era eta doitu balioa goiko zifrek 1 m-ko distantzia hori islatu arte. Kontuan izan balioak Bidali botoian klik egin ondoren bakarrik birkalkulatzen direla, eta zenbaki negatiboagoak distantzia txikiagoa eragingo duela"
+        }
+      },
+      "calibration2_scanners": {
+        "title": "2. kalibrazioa: eskaner bakoitzaren RSSI desplazamenduak",
+        "description": "Urrats hau aukerakoa da, baina erabilgarria da zure eskanerrek sentikortasun desberdinak badituzte edo antenaren errendimendua aldakorra bada. Doitu eskaner bakoitzaren RSSI desplazamendua, hautatutako gailurako kalkulatutako distantzia zuzena izan arte. Utzi zeroan 1. urratseko «erreferentzia-bikotean» erabili zenuen eskanerra.\n\n{suffix}",
+        "data": {
+          "configured_devices": "Gailua",
+          "save_and_close": "Gorde eta itxi",
+          "scanner_info": "Eskaner bakoitzaren RSSI desplazamenduak"
+        },
+        "data_description": {
+          "scanner_info": "Utzi zeroan balio lehenetsi orokorra onartzeko, edo sartu zero ez den zenbaki bat eskaner horrek jakinarazitako RSSIa doitzeko. Doitu balioa goiko distantzia estimatua eskaner horren eta hautatutako gailu igorlearen arteko benetako distantziarekin bat etorri arte. Balio negatiboek distantzia handituko dute, eta positiboek txikitu."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "distance": {
+        "name": "Distantzia"
+      },
+      "area": {
+        "name": "Eremua"
+      }
+    }
+  },
+  "services": {
+    "reload_code": {
+      "name": "Birkargatu kodea",
+      "description": "Garapenerako. Bermuda memoriatik kentzen du, haren Python fitxategiak diskotik berriro inportatzen ditu eta berriro konfiguratzen du, kode-aldaketek eragina izan dezaten Home Assistant berrabiarazi gabe. Konfigurazio-fluxuan eta manifestuan egindako aldaketek berrabiaraztea eskatzen dute oraindik."
+    },
+    "dump_devices": {
+      "name": "Iraulki gailuak",
+      "description": "Barneko datu-egitura itzultzen du, aukeran emandako helbideetara mugatuta. Eskaner bakoitzaren RSSIa eta bestelako informazioa barne hartzen ditu",
+      "fields": {
+        "addresses": {
+          "name": "Helbideak",
+          "description": "Informazioa itzuli beharreko MAC helbideen zerrenda aukerazkoa, zuriunez bereizita. Hutsik uzten bada, helbide guztiak lortzen dira."
+        },
+        "configured_devices": {
+          "name": "Konfiguratutako gailuak",
+          "description": "Hautatu irteeran eskanerrak eta konfiguratutako gailuak soilik sartzeko."
+        },
+        "redact": {
+          "name": "Ezkutatu datuak",
+          "description": "Ezarri TRUE balioan MAC helbideak irteeran pribatutasunagatik ezkutatzen direla ziurtatzeko."
+        }
+      }
+    }
+  },
+  "issues": {
+    "scanner_without_area": {
+      "title": "Bluetooth proxy batzuek ez dute EREMURIK esleituta",
+      "description": "Bermudak behar bezala funtzionatzeko, Bluetooth proxy guztiek baliozko eremu bat esleituta izan behar dute. Eremu bat esleitzeko, joan proxy bakoitzaren gailu-orrira (`Gailuak eta zerbitzuak` ataletik) eta egin klik goiko eskuineko izkinako arkatzaren ikonoan. Proxy hauek ez dute eremurik esleituta:\n\n{scannerlist}"
+    }
+  }
+}
