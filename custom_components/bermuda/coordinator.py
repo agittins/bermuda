@@ -67,6 +67,7 @@ from .const import (
     CONF_DEVTRACK_TIMEOUT,
     CONF_MAX_RADIUS,
     CONF_MAX_VELOCITY,
+    CONF_PRIVATE_BLE_ADDRESSES,
     CONF_REF_POWER,
     CONF_RSSI_OFFSETS,
     CONF_SMOOTHING_SAMPLES,
@@ -1038,6 +1039,8 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
                         # Since user has already configured the Private BLE Device, we
                         # always create sensors for them.
                         metadevice.create_sensor = True
+                        links = self.config_entry.options.get(CONF_PRIVATE_BLE_ADDRESSES, {})
+                        metadevice.additional_addresses = tuple(links.get(pb_entry.entry_id, ()))
 
                         # Set a nice name
                         if pb_device:
@@ -1155,7 +1158,10 @@ class BermudaDataUpdateCoordinator(DataUpdateCoordinator):
             _want_name_update = False
             _sources_to_remove = []
 
-            for source_address in metadevice.metadevice_sources:
+            sources = metadevice.metadevice_sources
+            if metadevice.additional_addresses:
+                sources = list(dict.fromkeys((*sources, *metadevice.additional_addresses)))
+            for source_address in sources:
                 # Get the BermudaDevice holding those adverts
                 # TODO: Verify it's OK to not create here. Problem is that if we do create,
                 # it causes a binge/purge cycle during pruning since it has no adverts on it.

@@ -127,6 +127,8 @@ class BermudaDevice:
         self._is_remote_scanner: bool | None = None
         self.stamps: dict[str, float] = {}
         self.metadevice_type: set = set()
+        # Configured fixed addresses survive pruning of observed, rotating sources.
+        self.additional_addresses: tuple[str, ...] = ()
         self.metadevice_sources: list[str] = []  # list of MAC addresses that have/should match this beacon
         self.beacon_unique_id: str | None = None  # combined uuid_major_minor for *really* unique id
         self.beacon_uuid: str | None = None
@@ -871,6 +873,9 @@ class BermudaDevice:
         """Convert class to serialisable dict for dump_devices."""
         out = {}
         for var, val in vars(self).items():
+            if var == "additional_addresses":
+                # The redactor does not traverse tuples. Keep configured addresses private.
+                continue
             if val is None:
                 # Catch the Nones first, as otherwise they might match some other objects below if
                 # they are None (like self._hascanner), which will prevent them showing at all.

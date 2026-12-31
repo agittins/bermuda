@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import voluptuous as vol
@@ -29,6 +30,7 @@ from .const import (
     CONF_DEVTRACK_TIMEOUT,
     CONF_MAX_RADIUS,
     CONF_MAX_VELOCITY,
+    CONF_PRIVATE_BLE_ADDRESSES,
     CONF_REF_POWER,
     CONF_RSSI_OFFSETS,
     CONF_SAVE_AND_CLOSE,
@@ -132,6 +134,7 @@ class BermudaOptionsFlowHandler(OptionsFlowWithConfigEntry):
         self.devices: dict[str, BermudaDevice]
         self._last_ref_power = None
         self._last_device = None
+        self._private_entry_id: str = ""
         self._last_scanner = None
         self._last_attenuation = None
         self._last_scanner_info = None
@@ -189,6 +192,7 @@ class BermudaOptionsFlowHandler(OptionsFlowWithConfigEntry):
             menu_options={
                 "globalopts": "Global Options",
                 "selectdevices": "Select Devices",
+                "private_ble": "Private BLE addresses",
                 "calibration1_global": "Calibration 1: Global",
                 "calibration2_scanners": "Calibration 2: Scanner RSSI Offsets",
             },
@@ -233,6 +237,53 @@ class BermudaOptionsFlowHandler(OptionsFlowWithConfigEntry):
         }
 
         return self.async_show_form(step_id="globalopts", data_schema=vol.Schema(data_schema))
+
+    async def async_step_private_ble(self, user_input=None):
+        """Pick a Private BLE Device without exposing its resolving key."""
+        if user_input is not None:
+            self._private_entry_id = user_input["device"]
+            return await self.async_step_private_ble_addresses()
+
+        entries = self.hass.config_entries.async_entries(DOMAIN_PRIVATE_BLE_DEVICE)
+        choices = [SelectOptionDict(value=entry.entry_id, label=entry.title) for entry in entries]
+        for missing in self.options.get(CONF_PRIVATE_BLE_ADDRESSES, {}).keys() - {entry.entry_id for entry in entries}:
+            choices.append(SelectOptionDict(value=missing, label=f"Removed device ({missing[-6:]})"))
+        if not choices:
+            return self.async_abort(reason="no_private_ble")
+        return self.async_show_form(
+            step_id="private_ble",
+            data_schema=vol.Schema({vol.Required("device"): SelectSelector(SelectSelectorConfig(options=choices))}),
+        )
+
+    async def async_step_private_ble_addresses(self, user_input=None):
+        """Link fixed addresses reported by proxies to an existing Private BLE Device."""
+        links = dict(self.options.get(CONF_PRIVATE_BLE_ADDRESSES, {}))
+        current = links.pop(self._private_entry_id, [])
+        errors = {}
+        value = ", ".join(current)
+        if user_input is not None:
+            value = user_input.get("addresses", "").strip()
+            addresses = list(dict.fromkeys(item.strip().lower() for item in value.split(","))) if value else []
+            if any(not re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", addr) for addr in addresses):
+                errors["addresses"] = "invalid_address"
+            elif any(addr in self.devices and self.devices[addr].is_scanner for addr in addresses):
+                errors["addresses"] = "scanner_address"
+            elif any(set(addresses).intersection(other) for other in links.values()):
+                errors["addresses"] = "address_in_use"
+            else:
+                if addresses:
+                    links[self._private_entry_id] = addresses
+                if links:
+                    self.options[CONF_PRIVATE_BLE_ADDRESSES] = links
+                else:
+                    self.options.pop(CONF_PRIVATE_BLE_ADDRESSES, None)
+                return await self._update_options()
+
+        return self.async_show_form(
+            step_id="private_ble_addresses",
+            data_schema=vol.Schema({vol.Optional("addresses", description={"suggested_value": value}): str}),
+            errors=errors,
+        )
 
     async def async_step_selectdevices(self, user_input=None):
         """Handle a flow initialized by the user."""
