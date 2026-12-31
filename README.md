@@ -89,6 +89,17 @@ for any person/user.
 
 See [The FAQ](https://github.com/agittins/bermuda/wiki/FAQ) in the Wiki!
 
+### What if a proxy reports a fixed address for my Private BLE Device?
+
+In Bermuda's **Configure** menu, choose **Private BLE addresses**, select the device,
+and enter the fixed Bluetooth address reported by the proxy. Separate multiple
+addresses with commas. Clear the field to unlink them. The existing Bermuda
+tracker will use readings from those addresses alongside its rotating addresses.
+You can deselect any separately tracked copy under **Select Devices**.
+
+Only link addresses you have independently verified. A fixed address can be
+spoofed and does not prove identity. Do not use presence alone for access control.
+
 ## Hacking tips
 
 Wanna improve this? Awesome! Bear in mind this is my first ever HA

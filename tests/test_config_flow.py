@@ -268,3 +268,32 @@ async def test_calibration2_preview_uses_saved_offset_for_omitted_scanner(hass: 
     )
     displayed_distance = row.split("|")[2].strip().strip("`").strip()
     assert displayed_distance == f"{expected_distance:.2f}"
+
+
+async def test_private_ble_addresses(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
+    """Accept only verified-format addresses, deduplicate, reject conflicts and allow unlinking."""
+    options = hass.config_entries.options
+    for name in ("first", "second"):
+        MockConfigEntry(domain="private_ble_device", title=name, entry_id=name).add_to_hass(hass)
+
+    async def choose(name):
+        result = await options.async_init(setup_bermuda_entry.entry_id)
+        flow = result["flow_id"]
+        await options.async_configure(flow, user_input={"next_step_id": "private_ble"})
+        step = await options.async_configure(flow, user_input={"device": name})
+        assert step["step_id"] == "private_ble_addresses"
+        return flow
+
+    flow = await choose("first")
+    result = await options.async_configure(flow, user_input={"addresses": "not a MAC"})
+    assert result["errors"] == {"addresses": "invalid_address"}
+    address = "aa:bb:cc:dd:ee:ff"
+    result = await options.async_configure(flow, user_input={"addresses": f"{address}, {address.upper()}"})
+    assert result["data"]["private_ble_addresses"] == {"first": [address]}
+    flow = await choose("second")
+    result = await options.async_configure(flow, user_input={"addresses": address})
+    assert result["errors"] == {"addresses": "address_in_use"}
+    options.async_abort(flow)
+    flow = await choose("first")
+    result = await options.async_configure(flow, user_input={})
+    assert "private_ble_addresses" not in result["data"]

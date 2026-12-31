@@ -156,6 +156,7 @@ DOCS[CONFDATA_SCANNERS] = "Persisted set of known scanners (proxies)"
 
 # Configuration and options
 
+CONF_PRIVATE_BLE_ADDRESSES = "private_ble_addresses"
 CONF_DEVICES = "configured_devices"
 DOCS[CONF_DEVICES] = "Identifies which bluetooth devices we wish to expose"
 

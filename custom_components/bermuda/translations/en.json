@@ -18,7 +18,13 @@
     }
   },
   "options": {
+    "abort": {
+      "no_private_ble": "Set up a Private BLE Device first."
+    },
     "error": {
+      "invalid_address": "Enter Bluetooth addresses in AA:BB:CC:DD:EE:FF format.",
+      "scanner_address": "Enter the device address, not the scanner address.",
+      "address_in_use": "This address is already linked to another Private BLE Device.",
       "some_active": "You have at least some active devices, this is good.",
       "no_scanners": "You need to configure some bluetooth scanners before Bermuda will have anything to work with. \nAny one of esphome bluetooth_proxy, Shelly bluetooth proxy or local bluetooth adaptor should get you started.",
       "no_devices": "No bluetooth devices are actively being reported from your scanners. \nYou will need to solve this before Bermuda can be of much help."
@@ -49,6 +55,15 @@
           "attenuation": "After setting ref_power at 1 metre, adjust attenuation so that other distances read correctly - more or less.",
           "ref_power": "Put your most-common beacon 1 metre (3.28') away from your most-common proxy / scanner. Adjust ref_power until the distance sensor shows a lowest (not average) distance of 1 metre."
         }
+      },
+      "private_ble": {
+        "title": "Private BLE addresses",
+        "data": { "device": "Private BLE Device" }
+      },
+      "private_ble_addresses": {
+        "title": "Additional Bluetooth addresses",
+        "description": "Only enter fixed addresses you have verified belong to this device. Bermuda will trust their readings alongside rotating addresses. Separate addresses with commas or clear the field to unlink all.",
+        "data": { "addresses": "Fixed Bluetooth addresses" }
       },
       "selectdevices": {
         "title": "Select Devices",

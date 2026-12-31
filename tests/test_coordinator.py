@@ -381,3 +381,39 @@ def test_update_metadevices_does_not_overwrite_existing_name_fields():
     assert metadevice.manufacturer == "Existing Manufacturer"
     # beacon_major is "VERY interesting" - always takes the source's value.
     assert metadevice.beacon_major == "9"
+
+
+def test_private_ble_additional_address():
+    """A fixed proxy source can arrive before a rotating address and survive source pruning."""
+    coordinator = MagicMock(options={}, metadevices={}, pb_state_sources={})
+    coordinator.config_entry.options = {"private_ble_addresses": {"phone": ["aa:bb:cc:dd:ee:01"]}}
+    coordinator.hass.config_entries.async_entries.return_value = [SimpleNamespace(entry_id="phone")]
+    coordinator.er.entities.get_entries_for_config_entry_id.return_value = [
+        SimpleNamespace(domain="device_tracker", device_id=None, entity_id="device_tracker.phone", unique_id="phone")
+    ]
+    coordinator.hass.states.get.return_value = None
+    phone = BermudaDevice(address="phone", coordinator=coordinator)
+    coordinator._get_or_create_device.return_value = phone
+    coordinator._do_private_device_init = True
+    BermudaDataUpdateCoordinator.discover_private_ble_metadevices(coordinator)
+    assert phone.additional_addresses == ("aa:bb:cc:dd:ee:01",)
+    assert "additional_addresses" not in phone.to_dict()
+    fixed = BermudaDevice(address="aa:bb:cc:dd:ee:01", coordinator=coordinator)
+    rotating = BermudaDevice(address="aa:bb:cc:dd:ee:02", coordinator=coordinator)
+    fixed.adverts[(fixed.address, "desk")] = MagicMock()
+    rotating.adverts[(rotating.address, "hall")] = MagicMock()
+    devices = {fixed.address: fixed}
+    coordinator._get_device.side_effect = devices.get
+    BermudaDataUpdateCoordinator.update_metadevices(coordinator)
+    assert phone.adverts == fixed.adverts
+    assert not phone.metadevice_sources
+
+    devices.clear()
+    phone.adverts.clear()
+    devices[rotating.address] = rotating
+    phone.metadevice_sources.append(rotating.address)
+    BermudaDataUpdateCoordinator.update_metadevices(coordinator)
+    assert phone.adverts == rotating.adverts
+    devices[fixed.address] = fixed
+    BermudaDataUpdateCoordinator.update_metadevices(coordinator)
+    assert phone.adverts == fixed.adverts | rotating.adverts
